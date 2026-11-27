@@ -1,0 +1,398 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace WechatMentions
+{
+    internal sealed class ReaderException : Exception
+    {
+        public string Code { get; private set; }
+        public ReaderException(string code) : base(code) { Code = code; }
+    }
+
+    internal sealed class ReaderSource
+    {
+        public string Root;
+        public string Version;
+        public string IdentityStamp;
+        public string AccountId;
+        public string AccountFolder;
+        public List<ReaderProcess> Processes;
+    }
+    internal sealed class ReaderProcess
+    {
+        public int pid { get; set; }
+        public string dll { get; set; }
+        public long Started { get; set; }
+    }
+
+    // All records stay in memory. The private helper pipe is never copied to a log.
+    internal sealed class HistoryWorker : IDisposable
+    {
+        public const string SupportedVersion = "4.2.0.53";
+        private static readonly object bindingsLock = new object();
+        private static readonly Dictionary<int, Tuple<long, string>> verifiedProcesses = new Dictionary<int, Tuple<long, string>>();
+        private readonly object sync = new object();
+        private Process child;
+        private bool cancelled;
+        private readonly AccountOption account;
+        private ReaderSource source;
+        public ReaderSource Source { get { return Volatile.Read(ref source); } }
+
+        public HistoryWorker() { }
+        public HistoryWorker(AccountOption selectedAccount) { account = selectedAccount; }
+
+        public static ReaderSource Detect(bool requireProcess = true)
+        {
+            List<ReaderProcess> candidates = new List<ReaderProcess>();
+            bool running = false;
+            bool unsupported = false;
+            foreach (Process process in Process.GetProcessesByName("Weixin"))
+            {
+                using (process)
+                {
+                    running = true;
+                    try
+                    {
+                        string executable = process.MainModule.FileName;
+                        if (!String.Equals(Path.GetFileName(executable), "Weixin.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                        foreach (ProcessModule module in process.Modules)
+                        {
+                            if (!String.Equals(module.ModuleName, "Weixin.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                            string dll = module.FileName;
+                            string version = FileVersionInfo.GetVersionInfo(dll).FileVersion;
+                            if (version != SupportedVersion || new DirectoryInfo(Path.GetDirectoryName(dll)).Name != SupportedVersion)
+                            { unsupported = true; continue; }
+                            string installation = Path.GetDirectoryName(executable).TrimEnd(Path.DirectorySeparatorChar);
+                            if (!dll.StartsWith(installation + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                            candidates.Add(new ReaderProcess { pid = process.Id, dll = dll, Started = process.StartTime.ToUniversalTime().Ticks });
+                            break;
+                        }
+                    }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                    catch (IOException) { }
+                }
+            }
+            if (requireProcess && candidates.Count == 0) throw new ReaderException(!running ? "WECHAT_NOT_RUNNING" : unsupported ? "UNSUPPORTED_VERSION" : "PROCESS_UNAVAILABLE");
+            // The optional local file is a data-root preference, not an executable command.
+            string preferred = null;
+            string preference = Path.Combine(AppSettings.DirectoryPath, "data-root.txt");
+            if (File.Exists(preference) && new FileInfo(preference).Length < 4096) preferred = File.ReadAllText(preference).Trim();
+            string[] roots = { preferred, @"D:\xwechat_files", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "xwechat_files") };
+            string root = roots.FirstOrDefault(path => !String.IsNullOrWhiteSpace(path) && Directory.Exists(path));
+            if (root == null) throw new ReaderException("DATA_ROOT_NOT_FOUND");
+            root = Path.GetFullPath(root);
+            string stamp = IdentityStamp(root);
+            return new ReaderSource { Root = root, Version = SupportedVersion, IdentityStamp = stamp,
+                Processes = candidates.OrderByDescending(p => p.Started).Take(4).ToList() };
+        }
+
+        public static string SourceStamp(ReaderSource source)
+        {
+            if (source == null) return null;
+            if (String.IsNullOrEmpty(source.AccountFolder)) return IdentityStamp(source.Root);
+            try
+            {
+                string root = Path.GetFullPath(source.Root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string folder = Path.GetFullPath(source.AccountFolder).TrimEnd(Path.DirectorySeparatorChar);
+                DirectoryInfo directory = new DirectoryInfo(folder);
+                if (!folder.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !directory.Exists ||
+                    !String.Equals(directory.Parent.FullName.TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) ||
+                    (directory.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                string messageDir = Path.Combine(folder, "db_storage", "message");
+                string first = Directory.GetFiles(messageDir, "message_*.db")
+                    .Where(path => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^message_[0-9]+\.db$"))
+                    .OrderBy(path => path, StringComparer.Ordinal).FirstOrDefault();
+                if (first == null) return null;
+                byte[] salt = new byte[16];
+                using (FileStream file = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    if (file.Read(salt, 0, salt.Length) != salt.Length) return null;
+                return directory.CreationTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture) + ":" + Path.GetFileName(first) + ":" + Convert.ToBase64String(salt);
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        public static Task<AccountCatalog> ListAccountsAsync()
+        {
+            return Task.Run(() => {
+                ReaderSource source = Detect(false);
+                JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024 };
+                using (Process process = new Process { StartInfo = StartInfo() })
+                {
+                    process.Start();
+                    process.ErrorDataReceived += delegate { };
+                    process.BeginErrorReadLine();
+                    process.StandardInput.WriteLine(json.Serialize(new { action = "accounts", root = source.Root }));
+                    process.StandardInput.Close();
+                    string output = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit();
+                    WorkerEvent response = json.Deserialize<WorkerEvent>(output);
+                    if (process.ExitCode != 0 || response == null || response.type != "accounts" || response.accounts == null)
+                        throw new ReaderException(response == null ? "ACCOUNT_UNKNOWN" : response.code ?? "ACCOUNT_UNKNOWN");
+                    var options = response.accounts.Select(item => new AccountOption { Id = item.id, Label = item.label, Folder = item.folder }).ToList();
+                    if (options.Count == 0) throw new ReaderException("NO_LOCAL_ACCOUNTS");
+                    if (options.Any(item => String.IsNullOrEmpty(item.Id) || String.IsNullOrEmpty(item.Folder)) || options.Select(item => item.Id).Distinct().Count() != options.Count)
+                        throw new ReaderException("ACCOUNT_SOURCE_AMBIGUOUS");
+                    return new AccountCatalog { Accounts = options, DefaultAccountId = response.defaultAccountId };
+                }
+            });
+        }
+
+        private static ProcessStartInfo StartInfo()
+        {
+            string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reader", "WechatMentions.Reader.exe");
+            if (!File.Exists(executable)) throw new ReaderException("HELPER_MISSING");
+            return new ProcessStartInfo(executable) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = Path.GetDirectoryName(executable)
+            };
+        }
+
+        public static string IdentityStamp(string root)
+        {
+            try
+            {
+                string config = Path.Combine(root, "all_users", "config", "global_config");
+                StringBuilder stamp = new StringBuilder();
+                foreach (string path in new[] { config, config + ".crc" })
+                {
+                    FileInfo file = new FileInfo(path);
+                    if (!file.Exists) return null;
+                    stamp.Append(file.Length).Append(':').Append(file.LastWriteTimeUtc.Ticks).Append(';');
+                }
+                return stamp.ToString();
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        public static bool IsSameProcess(ReaderProcess source)
+        {
+            try
+            {
+                using (Process process = Process.GetProcessById(source.pid))
+                    return process.ProcessName == "Weixin" && process.StartTime.ToUniversalTime().Ticks == source.Started;
+            }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+        }
+
+        public Task<HistoryResult> ReadAsync(Action<SourceStatus> progress)
+        {
+            return Task.Run(() => Read(progress));
+        }
+
+        private HistoryResult Read(Action<SourceStatus> progress)
+        {
+            ReaderSource detected = Detect();
+            if (account != null)
+            {
+                detected.AccountId = account.Id;
+                detected.AccountFolder = account.Folder;
+                detected.IdentityStamp = SourceStamp(detected);
+                lock (bindingsLock)
+                {
+                    // A previous page authentication is a scheduling hint only; every read authenticates again.
+                    detected.Processes = detected.Processes.OrderBy(p => {
+                        Tuple<long, string> bound;
+                        if (!verifiedProcesses.TryGetValue(p.pid, out bound) || bound.Item1 != p.Started) return 1;
+                        return bound.Item2 == account.Id ? 0 : 2;
+                    }).ThenByDescending(p => p.Started).ToList();
+                }
+            }
+            if (detected.IdentityStamp == null) throw new ReaderException("ACCOUNT_UNKNOWN");
+            // The UI timer must only observe a fully bound source, never mixed global/account stamps.
+            Volatile.Write(ref source, detected);
+            JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 64 };
+            ProcessStartInfo start = StartInfo();
+            HistoryResult result = null;
+            string error = null;
+            using (Process process = new Process { StartInfo = start })
+            {
+                lock (sync)
+                {
+                    if (cancelled) throw new ReaderException("CANCELLED");
+                    child = process;
+                    process.Start();
+                    // Drain stderr so a native dependency cannot block; never retain it.
+                    process.ErrorDataReceived += delegate { };
+                    process.BeginErrorReadLine();
+                    var request = new Dictionary<string, object> { { "root", Source.Root }, { "version", Source.Version }, { "processes", Source.Processes } };
+                    if (account != null) request["accountId"] = account.Id;
+                    process.StandardInput.WriteLine(json.Serialize(request));
+                    process.StandardInput.Flush();
+                }
+                try
+                {
+                    string line;
+                    while ((line = process.StandardOutput.ReadLine()) != null)
+                    {
+                        WorkerEvent message = json.Deserialize<WorkerEvent>(line);
+                        if (message == null) continue;
+                        if (message.type == "progress") progress(ProgressStatus(message, Source.Version));
+                        else if (message.type == "error") error = message.code ?? "READ_FAILED";
+                        else if (message.type == "cancelled") error = message.code ?? "CANCELLED";
+                        else if (message.type == "result" && message.data != null) result = ConvertResult(message.data);
+                    }
+                    process.WaitForExit();
+                    if (cancelled) throw new ReaderException("CANCELLED");
+                    if (SourceStamp(Source) != Source.IdentityStamp) throw new ReaderException("ACCOUNT_CHANGED");
+                    if (error != null) throw new ReaderException(error);
+                    if (process.ExitCode != 0 || result == null) throw new ReaderException("READ_FAILED");
+                    if (account != null && result.AccountId != account.Id) throw new ReaderException("ACCOUNT_CHANGED");
+                    ReaderProcess matched = Source.Processes.FirstOrDefault(p => p.pid == result.SourcePid);
+                    if (matched == null || !IsSameProcess(matched)) throw new ReaderException("ACCOUNT_CHANGED");
+                    lock (bindingsLock) verifiedProcesses[matched.pid] = Tuple.Create(matched.Started, result.AccountId);
+                    return result;
+                }
+                finally
+                {
+                    lock (sync)
+                    {
+                        child = null;
+                        // EOF tells the helper to cancel, allowing its finally blocks to clean snapshots.
+                        try { process.StandardInput.Close(); } catch (IOException) { }
+                    }
+                }
+            }
+        }
+
+        public void Cancel()
+        {
+            lock (sync)
+            {
+                cancelled = true;
+                if (child == null) return;
+                try { child.StandardInput.WriteLine("cancel"); child.StandardInput.Flush(); }
+                catch (IOException) { }
+                catch (InvalidOperationException) { }
+            }
+        }
+        public void Dispose() { Cancel(); }
+
+        private static SourceStatus ProgressStatus(WorkerEvent message, string version)
+        {
+            string detail;
+            if (message.stage == "snapshot") detail = "正在读取消息分库 " + message.current + " / " + message.total + "。原始消息只读，完成后会清理临时副本。";
+            else if (message.stage == "reading" || message.stage == "scan") detail = "正在核对群消息中的提及标识，汇总历史记录。";
+            else detail = "正在验证当前账号与本机消息来源，首次读取可能需要几分钟。可以取消读取。";
+            return new SourceStatus { State = "reading", Headline = "正在读取历史 @我", Detail = detail,
+                ClientVersion = version, IsRefreshing = true };
+        }
+
+        private static HistoryResult ConvertResult(WorkerData data)
+        {
+            if (String.IsNullOrEmpty(data.accountId) || data.counts == null || data.records == null) throw new ReaderException("INVALID_RESULT");
+            List<HistoryRecord> records = data.records.Select(record => new HistoryRecord {
+                Id = record.id, GroupId = record.groupId, GroupName = record.groupName, SenderId = record.senderId,
+                SenderName = record.senderName, Timestamp = record.timestamp, Body = record.body, MentionType = record.mentionType
+            }).ToList();
+            string span = "消息时间范围未知";
+            if (data.spanMin.HasValue && data.spanMax.HasValue)
+                span = DateTimeOffset.FromUnixTimeSeconds(data.spanMin.Value).LocalDateTime.ToString("yyyy-MM-dd") + " 至 " +
+                    DateTimeOffset.FromUnixTimeSeconds(data.spanMax.Value).LocalDateTime.ToString("yyyy-MM-dd");
+            bool complete = data.complete && data.counts.unknown == 0 && data.filesTotal > 0 &&
+                data.filesRead == data.filesTotal && (data.failures == null || data.failures.Count == 0);
+            return new HistoryResult {
+                Records = records, AccountId = data.accountId, AccountName = data.accountName, Complete = complete, SourcePid = data.sourcePid,
+                DirectCount = data.counts.direct, AllCount = data.counts.all, UnknownCount = data.counts.unknown,
+                ScannedCount = data.counts.scanned, LastSuccess = data.readAt,
+                Coverage = "本机 " + data.filesRead + "/" + data.filesTotal + " 个分库 · 扫描 " + data.counts.groupsScanned + " 个群\n" + span + "（不保证连续）",
+                Summary = "已确认直接 @我 " + data.counts.direct.ToString("N0") + " 条，@所有人 " + data.counts.all.ToString("N0") +
+                    " 条。扫描 " + data.counts.scanned.ToString("N0") + " 条群消息。" +
+                    (data.counts.unknown > 0 ? "其中 " + data.counts.unknown.ToString("N0") + " 条缺少可确认的提及信息，未混入结果。" : "") +
+                    (data.failures != null && data.failures.Count > 0 ? "部分数据读取失败，可重试。" : "") +
+                    "仅覆盖这台电脑保留的消息。"
+            };
+        }
+
+        public static string ErrorText(string code)
+        {
+            switch (code)
+            {
+                case "WECHAT_NOT_RUNNING": return "请先启动并登录电脑微信，再点击读取历史。";
+                case "UNSUPPORTED_VERSION": return "当前适配已验证微信 " + SupportedVersion + "；检测到其他版本，已停止读取。";
+                case "PROCESS_UNAVAILABLE": return "无法只读访问当前微信进程。请确认微信已正常登录，再重新读取。";
+                case "DATA_ROOT_NOT_FOUND": return "未找到本机微信数据目录。可在本工具设置目录的 data-root.txt 中填写 xwechat_files 文件夹的完整路径。";
+                case "HELPER_MISSING": return "缺少 reader 文件夹。请完整解压新版程序包，不要只复制主 EXE。";
+                case "ACCOUNT_CHANGED": return "账号状态发生变化，已清空旧账号结果。请登录完成后重新读取。";
+                case "ACCOUNT_UNKNOWN": return "无法确认当前账号，已停止显示历史结果。请登录完成后重新读取。";
+                case "NO_LOCAL_ACCOUNTS": return "未找到本机账号的消息目录。请先登录微信，或检查 data-root.txt 中的数据目录。";
+                case "ACCOUNT_SOURCE_AMBIGUOUS": return "所选账号对应的数据目录不唯一，已停止读取以避免混入其他账号。";
+                case "CANCELLED": return "本次读取已取消。再次读取会重新扫描并按消息标识去重。";
+                case "KEY_NOT_AVAILABLE": return "此次未能验证本机消息来源。请确认微信已登录，稍后重试；不会修改或重启微信。";
+                default: return "本次历史读取未成功。请确认微信仍在运行，稍后重新读取。（" + SafeCode(code) + "）";
+            }
+        }
+        private static string SafeCode(string code)
+        {
+            return !String.IsNullOrEmpty(code) && code.Length <= 50 && code.All(c => c == '_' || (c >= 'A' && c <= 'Z')) ? code : "READ_FAILED";
+        }
+
+        private sealed class WorkerEvent
+        {
+            public string type { get; set; }
+            public string code { get; set; }
+            public string stage { get; set; }
+            public int current { get; set; }
+            public int total { get; set; }
+            public WorkerData data { get; set; }
+            public List<WorkerAccount> accounts { get; set; }
+            public string defaultAccountId { get; set; }
+        }
+        private sealed class WorkerAccount
+        {
+            public string id { get; set; }
+            public string label { get; set; }
+            public string folder { get; set; }
+        }
+        private sealed class WorkerData
+        {
+            public string accountId { get; set; }
+            public string accountName { get; set; }
+            public List<WorkerRecord> records { get; set; }
+            public List<object> groups { get; set; }
+            public List<object> failures { get; set; }
+            public WorkerCounts counts { get; set; }
+            public long? spanMin { get; set; }
+            public long? spanMax { get; set; }
+            public bool complete { get; set; }
+            public int sourcePid { get; set; }
+            public int filesRead { get; set; }
+            public int filesTotal { get; set; }
+            public string readAt { get; set; }
+        }
+        private sealed class WorkerCounts
+        {
+            public int direct { get; set; }
+            public int all { get; set; }
+            public int scanned { get; set; }
+            public int unknown { get; set; }
+            public int groupsScanned { get; set; }
+        }
+        private sealed class WorkerRecord
+        {
+            public string id { get; set; }
+            public string groupId { get; set; }
+            public string groupName { get; set; }
+            public string senderId { get; set; }
+            public string senderName { get; set; }
+            public string body { get; set; }
+            public string mentionType { get; set; }
+            public long timestamp { get; set; }
+        }
+    }
+}

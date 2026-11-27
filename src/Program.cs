@@ -1,0 +1,407 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Windows.Forms;
+using System.Reflection;
+using System.Runtime.Versioning;
+using System.Collections.Generic;
+using System.Linq;
+
+[assembly: AssemblyTitle("微信 @我 · 历史消息")]
+[assembly: AssemblyDescription("本机微信历史提及只读汇总")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: TargetFramework(".NETFramework,Version=v4.8")]
+
+namespace WechatMentions
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string scope = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            bool created;
+            using (Mutex mutex = new Mutex(true, @"Local\WechatMentions.Entry." + scope, out created))
+            {
+                if (!created)
+                {
+                    // The first process may still be initializing its wake event.
+                    for (int retry = 0; retry < 20; retry++)
+                    {
+                        try {
+                            using (EventWaitHandle signal = EventWaitHandle.OpenExisting(@"Local\WechatMentions.Open." + scope)) signal.Set();
+                            return;
+                        }
+                        catch (WaitHandleCannotBeOpenedException) { Thread.Sleep(50); }
+                    }
+                    MessageBox.Show("程序已经在运行，请从系统托盘打开 @我 面板。", "@我", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                try
+                {
+                    using (EventWaitHandle signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WechatMentions.Open." + scope))
+                    using (MentionsContext context = new MentionsContext(signal)) Application.Run(context);
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+    }
+
+    internal sealed class MentionsContext : ApplicationContext
+    {
+        private readonly FloatingButtonForm floating;
+        private readonly HistoryForm history;
+        private readonly NotifyIcon tray;
+        private readonly ContextMenuStrip menu;
+        private readonly ToolStripMenuItem alwaysItem;
+        private readonly System.Windows.Forms.Timer timer;
+        private readonly EventWaitHandle wake;
+        private readonly AppSettings settings;
+        private readonly string settingsPath;
+        private readonly Icon appIcon;
+        private bool exiting;
+        private bool refreshing;
+        private readonly uint ownPid;
+        private HistoryWorker reader;
+        private HistoryResult lastResult;
+        private ReaderSource resultSource;
+        private bool identityInvalidated;
+        private DateTime lastIdentityCheck = DateTime.MinValue;
+        private List<AccountOption> accounts = new List<AccountOption>();
+        private bool accountsLoading;
+        private bool pendingRead;
+        private int selectionGeneration;
+        private bool userCancelled;
+
+        public MentionsContext(EventWaitHandle signal)
+        {
+            wake = signal;
+            ownPid = (uint)Process.GetCurrentProcess().Id;
+            settingsPath = Path.Combine(AppSettings.DirectoryPath, "settings.ini");
+            settings = AppSettings.Load(settingsPath);
+            appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            history = new HistoryForm();
+            floating = new FloatingButtonForm();
+            history.Icon = appIcon;
+            floating.Icon = appIcon;
+            menu = new ContextMenuStrip();
+            menu.Items.Add("打开 @我 面板", null, delegate { OpenPanel(); });
+            menu.Items.Add("重新检测本机账号", null, delegate { LoadAccounts(); });
+            alwaysItem = new ToolStripMenuItem("始终显示悬浮按钮");
+            alwaysItem.CheckOnClick = true;
+            alwaysItem.Checked = settings.AlwaysVisible;
+            alwaysItem.CheckedChanged += delegate {
+                settings.AlwaysVisible = alwaysItem.Checked;
+                SaveSettings();
+                UpdateVisibility();
+            };
+            menu.Items.Add(alwaysItem);
+            menu.Items.Add("重置悬浮按钮位置", null, delegate {
+                floating.Location = DefaultPosition();
+                settings.ButtonPosition = floating.Location;
+                SaveSettings();
+                OpenPanel();
+            });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("退出", null, delegate { ExitThread(); });
+            floating.ContextMenuStrip = menu;
+            floating.OpenRequested += delegate { OpenPanel(); };
+            floating.PositionChanged += delegate {
+                settings.ButtonPosition = floating.Location;
+                SaveSettings();
+            };
+            history.RefreshRequested += delegate { RefreshStatus(); };
+            history.CancelRequested += delegate { CancelRead(); };
+            history.AccountSelectionChanged += delegate { SelectAccount(); };
+            tray = new NotifyIcon { Icon = appIcon, Text = "@我 · 历史提及汇总", ContextMenuStrip = menu, Visible = true };
+            tray.DoubleClick += delegate { OpenPanel(); };
+            // Ensure the hidden floating form has applied its DPI scale before positioning.
+            IntPtr ignored = floating.Handle;
+            floating.Location = settings.ButtonPosition.HasValue
+                ? NativeMethods.ClampToWorkingArea(settings.ButtonPosition.Value, floating.Size) : DefaultPosition();
+            timer = new System.Windows.Forms.Timer { Interval = 300 };
+            timer.Tick += delegate {
+                if (wake.WaitOne(0)) OpenPanel();
+                UpdateVisibility();
+                CheckIdentity();
+            };
+            timer.Start();
+            OpenPanel();
+            LoadAccounts();
+        }
+
+        private Point DefaultPosition()
+        {
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            return NativeMethods.ClampToWorkingArea(new Point(area.Right - floating.Width - 24,
+                area.Top + area.Height / 2 - floating.Height / 2), floating.Size);
+        }
+
+        private void SaveSettings()
+        {
+            if (!settings.Save(settingsPath))
+            {
+                tray.ShowBalloonTip(3500, "设置未保存", "当前位置或显示选项仅在本次运行有效。请检查本机设置目录是否可写。", ToolTipIcon.Warning);
+            }
+        }
+
+        private void OpenPanel()
+        {
+            if (exiting) return;
+            if (!history.Visible) history.Show();
+            if (history.WindowState == FormWindowState.Minimized) history.WindowState = FormWindowState.Normal;
+            history.Location = NativeMethods.ClampToWorkingArea(history.Location, history.Size);
+            history.Activate();
+            NativeMethods.SetForegroundWindow(history.Handle);
+            UpdateVisibility();
+        }
+
+        private async void LoadAccounts()
+        {
+            if (exiting || accountsLoading) return;
+            accountsLoading = true;
+            userCancelled = false;
+            pendingRead = false;
+            selectionGeneration++;
+            if (reader != null) reader.Cancel();
+            lastResult = null;
+            resultSource = null;
+            history.ClearHistory("正在检测本机账号，请稍候。");
+            history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true, Headline = "正在检测本机账号",
+                Detail = "每个账号单独读取和显示历史消息。", ClientVersion = HistoryWorker.SupportedVersion });
+            try
+            {
+                AccountCatalog catalog = await HistoryWorker.ListAccountsAsync();
+                if (exiting || history.IsDisposed) return;
+                string preferred = accounts.Any(a => a.Id == history.SelectedAccountId) ? history.SelectedAccountId : catalog.DefaultAccountId;
+                accounts = catalog.Accounts;
+                history.SetAccounts(accounts, preferred);
+                pendingRead = !userCancelled && !String.IsNullOrEmpty(history.SelectedAccountId);
+                if (userCancelled) ShowCancelledStatus();
+            }
+            catch (Exception error)
+            {
+                if (exiting || history.IsDisposed) return;
+                accounts.Clear();
+                history.SetAccounts(accounts, null);
+                ReaderException known = error as ReaderException;
+                history.SetStatus(new SourceStatus { State = "unavailable", Headline = "未能取得账号列表",
+                    Detail = HistoryWorker.ErrorText(known == null ? "ACCOUNT_UNKNOWN" : known.Code), ClientVersion = HistoryWorker.SupportedVersion,
+                    Coverage = "未验证", LastSuccess = "尚无" });
+            }
+            finally
+            {
+                accountsLoading = false;
+                StartPendingRead();
+            }
+        }
+
+        private void SelectAccount()
+        {
+            if (exiting) return;
+            selectionGeneration++;
+            identityInvalidated = false;
+            userCancelled = false;
+            lastResult = null;
+            resultSource = null;
+            if (reader != null) reader.Cancel();
+            pendingRead = !String.IsNullOrEmpty(history.SelectedAccountId);
+            history.ClearHistory("已切换账号，正在读取所选账号的历史。");
+            history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true, Headline = "正在切换账号",
+                Detail = refreshing ? "正在结束上一个账号的读取，随后读取新账号。" : "即将读取所选账号的历史提及。",
+                ClientVersion = HistoryWorker.SupportedVersion, Coverage = "未验证", LastSuccess = "尚无" });
+            tray.Text = "@我 · 正在切换账号";
+            StartPendingRead();
+        }
+
+        private void CancelRead()
+        {
+            pendingRead = false;
+            userCancelled = true;
+            selectionGeneration++;
+            if (reader != null) reader.Cancel();
+            ShowCancelledStatus();
+        }
+
+        private void ShowCancelledStatus()
+        {
+            history.SetStatus(new SourceStatus { State = lastResult == null ? "unavailable" : "partial", Headline = "读取已取消",
+                Detail = "已取消本次读取。可选择账号或点击读取历史重试。" + (lastResult == null ? "" : " 下方保留本账号上次成功结果。"),
+                ClientVersion = HistoryWorker.SupportedVersion, Coverage = lastResult == null ? "未验证" : lastResult.Coverage,
+                LastSuccess = lastResult == null ? "尚无" : lastResult.LastSuccess });
+        }
+
+        private void StartPendingRead()
+        {
+            if (exiting || refreshing || accountsLoading || !pendingRead) return;
+            pendingRead = false;
+            RefreshStatus();
+        }
+
+        private bool IsCurrentSelection(int generation, string accountId)
+        {
+            return !exiting && !history.IsDisposed && generation == selectionGeneration && history.SelectedAccountId == accountId;
+        }
+
+        private async void RefreshStatus()
+        {
+            if (exiting) return;
+            if (accountsLoading)
+            {
+                if (userCancelled) { userCancelled = false; pendingRead = true; }
+                return;
+            }
+            if (refreshing)
+            {
+                if (userCancelled)
+                {
+                    pendingRead = true;
+                    history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true,
+                        Headline = "准备重新读取", Detail = "正在结束上一次读取，随后开始新的请求。",
+                        ClientVersion = HistoryWorker.SupportedVersion });
+                }
+                return;
+            }
+            AccountOption selected = accounts.FirstOrDefault(a => a.Id == history.SelectedAccountId);
+            if (selected == null) { LoadAccounts(); return; }
+            CheckIdentity(true);
+            refreshing = true;
+            identityInvalidated = false;
+            userCancelled = false;
+            int generation = selectionGeneration;
+            HistoryWorker active = new HistoryWorker(selected);
+            reader = active;
+            history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true,
+                Headline = "正在读取所选账号", Detail = "正在核对这个账号的数据来源；首次读取可能需要几分钟。",
+                ClientVersion = HistoryWorker.SupportedVersion });
+            try
+            {
+                HistoryResult result = await active.ReadAsync(delegate(SourceStatus status) {
+                    if (exiting || history.IsDisposed || !history.IsHandleCreated) return;
+                    try { history.BeginInvoke(new Action(delegate {
+                        if (IsCurrentSelection(generation, selected.Id) && reader == active && !identityInvalidated && !userCancelled) history.SetStatus(status);
+                    })); } catch (InvalidOperationException) { }
+                });
+                if (!IsCurrentSelection(generation, selected.Id)) return;
+                if (identityInvalidated) throw new ReaderException("ACCOUNT_CHANGED");
+                if (result.AccountId != selected.Id) throw new ReaderException("ACCOUNT_CHANGED");
+                lastResult = result;
+                resultSource = active.Source;
+                history.SetSelectedAccountLabel(result.AccountId, result.AccountName);
+                history.SetHistory(result);
+                history.SetStatus(new SourceStatus {
+                    State = result.Complete ? "ready" : "partial", Headline = result.Records.Count > 0 ? "已找到历史提及" : "本次未找到可确认的提及",
+                    Detail = result.Summary, ClientVersion = resultSource.Version,
+                    Coverage = result.Coverage, LastSuccess = result.LastSuccess
+                });
+                tray.Text = "@我 · 已确认 " + result.DirectCount + " 条直接提及";
+            }
+            catch (Exception error)
+            {
+                if (!IsCurrentSelection(generation, selected.Id)) return;
+                ReaderException known = error as ReaderException;
+                string code = identityInvalidated ? "ACCOUNT_CHANGED" : known == null ? "READ_FAILED" : known.Code;
+                if (code == "ACCOUNT_CHANGED" || code == "ACCOUNT_UNKNOWN" || code == "UNSUPPORTED_VERSION" || code == "WECHAT_NOT_RUNNING")
+                {
+                    lastResult = null;
+                    resultSource = null;
+                    history.ClearHistory(HistoryWorker.ErrorText(code));
+                }
+                history.SetStatus(new SourceStatus {
+                    State = lastResult == null ? "unavailable" : "partial", Headline = code == "CANCELLED" ? "读取已取消" : "本次未能完成读取",
+                    Detail = HistoryWorker.ErrorText(code) + (lastResult == null ? "" : " 下方保留上次成功读取的结果，尚未更新。"),
+                    ClientVersion = HistoryWorker.SupportedVersion, Coverage = lastResult == null ? "未验证" : lastResult.Coverage,
+                    LastSuccess = lastResult == null ? "尚无" : lastResult.LastSuccess
+                });
+            }
+            finally
+            {
+                active.Dispose();
+                if (reader == active) reader = null;
+                refreshing = false;
+                StartPendingRead();
+            }
+        }
+
+        private void CheckIdentity(bool force = false)
+        {
+            if (exiting || (!force && DateTime.UtcNow - lastIdentityCheck < TimeSpan.FromSeconds(1))) return;
+            lastIdentityCheck = DateTime.UtcNow;
+            ReaderSource source = resultSource;
+            bool changed = false;
+            // Existing results retain their own identity binding while a new read initializes.
+            if (resultSource != null && lastResult != null)
+            {
+                ReaderProcess process = resultSource.Processes.Find(p => p.pid == lastResult.SourcePid);
+                changed = HistoryWorker.SourceStamp(resultSource) != resultSource.IdentityStamp ||
+                    process == null || !HistoryWorker.IsSameProcess(process);
+            }
+            if (!changed && reader != null && reader.Source != null &&
+                (String.IsNullOrEmpty(reader.Source.AccountId) || reader.Source.AccountId == history.SelectedAccountId))
+            {
+                source = reader.Source;
+                changed = HistoryWorker.SourceStamp(source) != source.IdentityStamp;
+            }
+            if (!changed) return;
+            identityInvalidated = true;
+            if (reader != null) reader.Cancel();
+            lastResult = null;
+            resultSource = null;
+            history.ClearHistory("账号或微信运行状态变化，已清空历史列表。");
+            history.SetStatus(new SourceStatus { State = "unavailable", Headline = "请重新确认当前账号",
+                Detail = HistoryWorker.ErrorText("ACCOUNT_CHANGED"), ClientVersion = source == null ? HistoryWorker.SupportedVersion : source.Version,
+                Coverage = "未验证", LastSuccess = "尚无", IsRefreshing = refreshing });
+            tray.Text = "@我 · 等待重新读取";
+        }
+
+        private void UpdateVisibility()
+        {
+            if (exiting) return;
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out pid);
+            string processName = null;
+            if (pid != 0 && pid != ownPid && !settings.AlwaysVisible)
+            {
+                try { using (Process process = Process.GetProcessById((int)pid)) processName = process.ProcessName; }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
+            }
+            bool visible = DisplayPolicy.ShouldShow(settings.AlwaysVisible, pid == ownPid, processName);
+            // Keep a drag or menu interaction alive even if the foreground process changes.
+            visible = visible || floating.Capture || menu.Visible;
+            Point clipped = NativeMethods.ClampToWorkingArea(floating.Location, floating.Size);
+            if (floating.Location != clipped) floating.Location = clipped;
+            if (visible && !floating.Visible) floating.Show();
+            else if (!visible && floating.Visible) floating.Hide();
+        }
+
+        protected override void ExitThreadCore()
+        {
+            if (exiting) return;
+            exiting = true;
+            if (reader != null) reader.Cancel();
+            timer.Stop();
+            tray.Visible = false;
+            floating.Close();
+            history.AllowClose = true;
+            history.Close();
+            base.ExitThreadCore();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                timer.Dispose(); tray.Dispose(); menu.Dispose();
+                floating.Dispose(); history.Dispose(); appIcon.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

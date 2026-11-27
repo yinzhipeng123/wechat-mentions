@@ -1,0 +1,599 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace WechatMentions
+{
+    internal sealed class HistoryForm : Form
+    {
+        private static readonly Color Ink = Color.FromArgb(27, 43, 39);
+        private static readonly Color Muted = Color.FromArgb(102, 116, 111);
+        private static readonly Color Green = Color.FromArgb(22, 111, 87);
+        private readonly Label statusHeadline;
+        private readonly Label statusDetail;
+        private readonly Label versionValue;
+        private readonly Label coverageValue;
+        private readonly Label lastSuccessValue;
+        private readonly Label stateCaption;
+        private readonly Panel statusCard;
+        private readonly Button refreshButton;
+        private readonly Button cancelButton;
+        private readonly ComboBox accounts;
+        private readonly ComboBox groups;
+        private readonly DateTimePicker start;
+        private readonly DateTimePicker end;
+        private readonly CheckBox everyone;
+        private readonly DataGridView grid;
+        private readonly TextBox selectedBody;
+        private readonly Label resultCaption;
+        private readonly Label pageCaption;
+        private readonly Button previousButton;
+        private readonly Button nextButton;
+        private readonly Font titleFont;
+        private readonly Font headingFont;
+        private readonly Font smallFont;
+        private readonly Font bodyFont;
+
+        public event EventHandler RefreshRequested;
+        public event EventHandler CancelRequested;
+        public event EventHandler AccountSelectionChanged;
+        public bool AllowClose { get; set; }
+        public string SelectedAccountId
+        {
+            get { AccountOption selected = accounts.SelectedItem as AccountOption; return selected == null ? null : selected.Id; }
+        }
+        private const int PageSize = 100;
+        private HistoryResult current;
+        private List<HistoryRecord> filtered = new List<HistoryRecord>();
+        private int page;
+        private bool updatingFilters;
+        private bool isReading;
+        private bool updatingAccounts;
+        private bool accountsConfigured;
+
+        private sealed class GroupItem
+        {
+            internal string Id;
+            internal string Name;
+            public override string ToString() { return Name; }
+        }
+
+        public HistoryForm()
+        {
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            titleFont = new Font("Microsoft YaHei UI", 22F, FontStyle.Bold, GraphicsUnit.Pixel);
+            headingFont = new Font("Microsoft YaHei UI", 17F, FontStyle.Bold, GraphicsUnit.Pixel);
+            smallFont = new Font("Microsoft YaHei UI", 12F, FontStyle.Regular, GraphicsUnit.Pixel);
+            bodyFont = new Font("Microsoft YaHei UI", 14F, FontStyle.Regular, GraphicsUnit.Pixel);
+            Font = bodyFont;
+            Text = "@我的历史消息";
+            AccessibleName = "@我的历史消息面板";
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(1080, 720);
+            MinimumSize = new Size(900, 650);
+            BackColor = Color.FromArgb(246, 248, 246);
+            ForeColor = Ink;
+            KeyPreview = true;
+
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.Padding = new Padding(24, 16, 24, 12);
+            root.ColumnCount = 1;
+            root.RowCount = 6;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 67));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            Controls.Add(root);
+
+            TableLayoutPanel header = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            Panel heading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            Label title = MakeLabel("@我的历史消息", titleFont, Ink);
+            title.Dock = DockStyle.Top;
+            title.Height = 33;
+            Label subtitle = MakeLabel("个人微信 · 本机处理 · 默认仅显示直接 @我", bodyFont, Muted);
+            subtitle.Dock = DockStyle.Fill;
+            heading.Controls.Add(subtitle);
+            heading.Controls.Add(title);
+            Panel accountPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(15, 0, 0, 4) };
+            Label accountCaption = MakeLabel("微信账号（分别显示历史）", smallFont, Muted);
+            accountCaption.Dock = DockStyle.Top;
+            accountCaption.Height = 23;
+            accounts = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false, AccessibleName = "选择微信账号" };
+            accounts.SelectedIndexChanged += delegate {
+                if (updatingAccounts) return;
+                ResetAccountView();
+                EventHandler handler = AccountSelectionChanged;
+                if (handler != null) handler(this, EventArgs.Empty);
+            };
+            accountPanel.Controls.Add(accounts);
+            accountPanel.Controls.Add(accountCaption);
+            header.Controls.Add(heading, 0, 0);
+            header.Controls.Add(accountPanel, 1, 0);
+            root.Controls.Add(header, 0, 0);
+
+            statusCard = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 10),
+                Padding = new Padding(16, 12, 16, 10),
+                BackColor = Color.FromArgb(255, 248, 229)
+            };
+            TableLayoutPanel cardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
+            cardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            cardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            stateCaption = MakeLabel("数据状态 · 未读取", smallFont, Color.FromArgb(132, 93, 20));
+            stateCaption.Dock = DockStyle.Fill;
+            statusHeadline = MakeLabel("准备读取历史提及", headingFont, Ink);
+            statusHeadline.Dock = DockStyle.Fill;
+            statusDetail = MakeLabel("点击读取历史，查看当前可验证范围内的提及消息。未读取不等于没有消息。", bodyFont, Muted);
+            statusDetail.Dock = DockStyle.Fill;
+            statusDetail.AutoEllipsis = false;
+            refreshButton = new Button
+            {
+                Text = "读取历史",
+                Width = 112,
+                Height = 37,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                BackColor = Green,
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(10, 10, 0, 0),
+                AccessibleName = "读取或刷新历史提及"
+            };
+            refreshButton.FlatAppearance.BorderSize = 0;
+            refreshButton.Click += delegate { EventHandler handler = RefreshRequested; if (handler != null) handler(this, EventArgs.Empty); };
+            cardLayout.Controls.Add(stateCaption, 0, 0);
+            cardLayout.Controls.Add(statusHeadline, 0, 1);
+            cardLayout.Controls.Add(statusDetail, 0, 2);
+            FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty };
+            cancelButton = MakeButton("取消读取");
+            cancelButton.Width = 112;
+            cancelButton.Height = 34;
+            cancelButton.Visible = false;
+            cancelButton.Click += delegate {
+                cancelButton.Enabled = false;
+                cancelButton.Text = "正在取消…";
+                EventHandler handler = CancelRequested;
+                if (handler != null) handler(this, EventArgs.Empty);
+            };
+            actions.Controls.Add(refreshButton);
+            actions.Controls.Add(cancelButton);
+            cardLayout.Controls.Add(actions, 1, 0);
+            cardLayout.SetRowSpan(actions, 3);
+            statusCard.Controls.Add(cardLayout);
+            root.Controls.Add(statusCard, 0, 1);
+
+            TableLayoutPanel facts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 8), BackColor = Color.White, Padding = new Padding(14, 6, 12, 5) };
+            facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 21));
+            facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
+            facts.Controls.Add(MakeFact("微信版本", "检测中", out versionValue), 0, 0);
+            facts.Controls.Add(MakeFact("已确认的历史覆盖", "未验证", out coverageValue), 1, 0);
+            facts.Controls.Add(MakeFact("最近成功读取", "尚无", out lastSuccessValue), 2, 0);
+            root.Controls.Add(facts, 0, 2);
+
+            TableLayoutPanel filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Margin = new Padding(0, 0, 0, 8) };
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
+            filters.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            filters.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+            filters.Controls.Add(MakeLabel("群聊", smallFont, Muted), 0, 0);
+            filters.Controls.Add(MakeLabel("开始日期（勾选启用，本机时区）", smallFont, Muted), 1, 0);
+            filters.Controls.Add(MakeLabel("结束日期（含当天）", smallFont, Muted), 2, 0);
+            foreach (Label caption in filters.Controls.OfType<Label>()) caption.Dock = DockStyle.Fill;
+            groups = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "按群聊筛选" };
+            groups.Items.Add(new GroupItem { Id = null, Name = "全部已读取群聊" });
+            groups.SelectedIndex = 0;
+            start = new DateTimePicker { Dock = DockStyle.Top, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", ShowCheckBox = true, Checked = false, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "开始日期，勾选后启用" };
+            end = new DateTimePicker { Dock = DockStyle.Top, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", ShowCheckBox = true, Checked = false, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "结束日期，勾选后启用且包括当天" };
+            everyone = new CheckBox { Text = "含 @所有人", Enabled = false, AutoSize = true, Margin = new Padding(0, 4, 0, 0), AccessibleName = "包括所有人提及" };
+            groups.SelectedIndexChanged += delegate { ApplyFilters(); };
+            start.ValueChanged += delegate { ApplyFilters(); };
+            end.ValueChanged += delegate { ApplyFilters(); };
+            everyone.CheckedChanged += delegate { ApplyFilters(); };
+            filters.Controls.Add(groups, 0, 1);
+            filters.Controls.Add(start, 1, 1);
+            filters.Controls.Add(end, 2, 1);
+            filters.Controls.Add(everyone, 3, 1);
+            root.Controls.Add(filters, 0, 3);
+
+            TableLayoutPanel results = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 0, 8), BackColor = Color.White };
+            results.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
+            results.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            results.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+            TableLayoutPanel paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(8, 2, 5, 2) };
+            paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+            paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+            paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+            resultCaption = MakeLabel("尚未读取历史，不能据此判断是否有人 @ 过你", bodyFont, Muted);
+            resultCaption.Dock = DockStyle.Fill;
+            resultCaption.TextAlign = ContentAlignment.MiddleLeft;
+            resultCaption.AutoEllipsis = true;
+            pageCaption = MakeLabel("", smallFont, Muted);
+            pageCaption.Dock = DockStyle.Fill;
+            pageCaption.TextAlign = ContentAlignment.MiddleRight;
+            previousButton = MakeButton("上一页");
+            nextButton = MakeButton("下一页");
+            previousButton.Dock = nextButton.Dock = DockStyle.Fill;
+            previousButton.Enabled = nextButton.Enabled = false;
+            previousButton.Click += delegate { if (page > 0) { page--; RenderPage(); } };
+            nextButton.Click += delegate { if ((page + 1) * PageSize < filtered.Count) { page++; RenderPage(); } };
+            paging.Controls.Add(resultCaption, 0, 0);
+            paging.Controls.Add(pageCaption, 1, 0);
+            paging.Controls.Add(previousButton, 2, 0);
+            paging.Controls.Add(nextButton, 3, 0);
+            results.Controls.Add(paging, 0, 0);
+            grid = new DataGridView {
+                Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoGenerateColumns = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+                GridColor = Color.FromArgb(232, 237, 234), EnableHeadersVisualStyles = false,
+                Margin = Padding.Empty, AccessibleName = "历史提及消息列表",
+                ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText
+            };
+            grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(237, 244, 240), ForeColor = Ink, Font = smallFont, Padding = new Padding(5, 0, 5, 0) };
+            grid.ColumnHeadersHeight = 30;
+            grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.White, ForeColor = Ink, SelectionBackColor = Color.FromArgb(222, 239, 229), SelectionForeColor = Ink, Font = bodyFont, Padding = new Padding(5, 2, 5, 2) };
+            grid.RowTemplate.Height = 32;
+            AddColumn("group", "群聊", 21, 90);
+            AddColumn("sender", "发送人", 15, 70);
+            AddColumn("time", "时间（本机）", 19, 130);
+            AddColumn("type", "提及类型", 13, 95);
+            AddColumn("body", "消息摘要", 32, 150);
+            grid.SelectionChanged += delegate { ShowSelectedBody(); };
+            results.Controls.Add(grid, 0, 1);
+            Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9, 4, 9, 5), Margin = Padding.Empty };
+            Label detailLabel = MakeLabel("选中一条消息查看完整正文（可复制）", smallFont, Muted);
+            detailLabel.Dock = DockStyle.Top;
+            detailLabel.Height = 20;
+            selectedBody = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(248, 250, 248), ForeColor = Ink, Font = bodyFont, AccessibleName = "选中消息的完整正文" };
+            selectedBody.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Control && e.KeyCode == Keys.A) { selectedBody.SelectAll(); e.SuppressKeyPress = true; } };
+            detail.Controls.Add(selectedBody);
+            detail.Controls.Add(detailLabel);
+            results.Controls.Add(detail, 0, 2);
+            root.Controls.Add(results, 0, 4);
+
+            Label footer = MakeLabel("拖动悬浮按钮调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
+            footer.Dock = DockStyle.Fill;
+            footer.TextAlign = ContentAlignment.MiddleLeft;
+            root.Controls.Add(footer, 0, 5);
+        }
+
+        public void SetAccounts(List<AccountOption> options, string preferredId)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) { BeginInvoke(new Action<List<AccountOption>, string>(SetAccounts), options, preferredId); return; }
+            string oldId = SelectedAccountId;
+            accountsConfigured = true;
+            updatingAccounts = true;
+            try
+            {
+                accounts.Items.Clear();
+                HashSet<string> known = new HashSet<string>(StringComparer.Ordinal);
+                foreach (AccountOption option in options ?? new List<AccountOption>())
+                {
+                    if (option == null || String.IsNullOrWhiteSpace(option.Id) || !known.Add(option.Id)) continue;
+                    accounts.Items.Add(new AccountOption { Id = option.Id, Folder = option.Folder, Label = AccountLabel(option.Id, option.Label) });
+                }
+                int selectedIndex = FindAccountIndex(preferredId);
+                if (selectedIndex < 0) selectedIndex = FindAccountIndex(oldId);
+                if (selectedIndex < 0 && accounts.Items.Count > 0) selectedIndex = 0;
+                accounts.SelectedIndex = selectedIndex;
+                accounts.Enabled = accounts.Items.Count > 0;
+                ResizeAccountDropDown();
+            }
+            finally { updatingAccounts = false; }
+            if (!String.Equals(oldId, SelectedAccountId, StringComparison.Ordinal) ||
+                (current != null && !String.Equals(current.AccountId, SelectedAccountId, StringComparison.Ordinal))) ResetAccountView();
+            else UpdateWindowTitle();
+        }
+
+        public void SetSelectedAccountLabel(string id, string name)
+        {
+            if (IsDisposed || String.IsNullOrWhiteSpace(id)) return;
+            if (InvokeRequired) { BeginInvoke(new Action<string, string>(SetSelectedAccountLabel), id, name); return; }
+            int index = FindAccountIndex(id);
+            if (index < 0) return;
+            int selected = accounts.SelectedIndex;
+            AccountOption old = (AccountOption)accounts.Items[index];
+            updatingAccounts = true;
+            try
+            {
+                accounts.Items[index] = new AccountOption { Id = old.Id, Folder = old.Folder, Label = AccountLabel(id, name) };
+                accounts.SelectedIndex = selected;
+                ResizeAccountDropDown();
+            }
+            finally { updatingAccounts = false; }
+            UpdateWindowTitle();
+        }
+
+        private void ResetAccountView()
+        {
+            bool hasAccount = !String.IsNullOrEmpty(SelectedAccountId);
+            ClearHistory(hasAccount ? "已切换微信账号，等待读取此账号的历史。" : "未找到可选微信账号，历史结果已清空。");
+            SetStatus(new SourceStatus {
+                State = "unavailable", Headline = hasAccount ? "等待读取所选账号" : "未找到可选微信账号",
+                Detail = hasAccount ? "每个账号的历史分别读取和显示，切换账号会清空之前的列表与筛选。" : "请先登录微信并确认本机数据目录。",
+                ClientVersion = versionValue.Text, Coverage = "尚未验证", LastSuccess = "尚无"
+            });
+        }
+
+        private int FindAccountIndex(string id)
+        {
+            if (String.IsNullOrEmpty(id)) return -1;
+            for (int i = 0; i < accounts.Items.Count; i++)
+                if (String.Equals(((AccountOption)accounts.Items[i]).Id, id, StringComparison.Ordinal)) return i;
+            return -1;
+        }
+
+        private static string AccountLabel(string id, string name)
+        {
+            string label = String.IsNullOrWhiteSpace(name) ? id : name.Trim();
+            return label.IndexOf(id, StringComparison.Ordinal) >= 0 ? label : label + "（" + id + "）";
+        }
+
+        private void ResizeAccountDropDown()
+        {
+            int desired = Math.Max(accounts.Width, 320);
+            foreach (AccountOption option in accounts.Items)
+                desired = Math.Max(desired, TextRenderer.MeasureText(option.Label, accounts.Font).Width + 32);
+            accounts.DropDownWidth = Math.Min(780, desired);
+        }
+
+        private void UpdateWindowTitle()
+        {
+            string title = "@我的历史消息";
+            AccountOption selected = accounts.SelectedItem as AccountOption;
+            if (selected != null) title += " · " + selected.Label;
+            if (current != null)
+            {
+                int confirmedDirect = current.DirectCount > 0 ? current.DirectCount :
+                    (current.Records ?? new List<HistoryRecord>()).Count(r => r.MentionType == "direct" || r.MentionType == "direct+all");
+                title += " · 已确认 " + confirmedDirect + " 条直接提及";
+            }
+            Text = title;
+        }
+
+        public void SetStatus(SourceStatus status)
+        {
+            if (status == null || IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<SourceStatus>(SetStatus), status);
+                return;
+            }
+            isReading = status.IsRefreshing;
+            statusHeadline.Text = String.IsNullOrWhiteSpace(status.Headline) ? "历史读取状态未知" : status.Headline;
+            statusDetail.Text = status.Detail ?? "当前无法确认历史消息的数据来源。";
+            if (isReading && current != null) statusDetail.Text += "\n下方保留上次读取结果；本次读取尚未完成。";
+            versionValue.Text = String.IsNullOrWhiteSpace(status.ClientVersion) ? "未检测到" : status.ClientVersion;
+            coverageValue.Text = !String.IsNullOrWhiteSpace(status.Coverage) ? status.Coverage : (current == null ? "尚未验证" : current.Coverage);
+            lastSuccessValue.Text = !String.IsNullOrWhiteSpace(status.LastSuccess) ? status.LastSuccess : (current == null ? "尚无" : current.LastSuccess);
+            string state = status.State ?? "unavailable";
+            stateCaption.Text = isReading ? "数据状态 · 正在读取" : state == "ready" ? "数据状态 · 本次读取完成" : state == "partial" ? "数据状态 · 结果不完整" : "数据状态 · 当前不可用";
+            refreshButton.Text = isReading ? "读取中…" : current == null ? "读取历史" : "刷新历史";
+            refreshButton.Enabled = !isReading;
+            cancelButton.Visible = isReading;
+            if (!isReading) { cancelButton.Text = "取消读取"; cancelButton.Enabled = true; }
+            statusCard.BackColor = isReading || state == "ready" ? Color.FromArgb(230, 244, 238) : Color.FromArgb(255, 248, 229);
+            UpdateResultCaption();
+        }
+
+        public void SetHistory(HistoryResult result)
+        {
+            if (result == null || IsDisposed) return;
+            if (InvokeRequired) { BeginInvoke(new Action<HistoryResult>(SetHistory), result); return; }
+            if (accountsConfigured && (String.IsNullOrEmpty(SelectedAccountId) ||
+                !String.Equals(SelectedAccountId, result.AccountId, StringComparison.Ordinal))) return;
+            bool accountChanged = current != null && !String.Equals(current.AccountId, result.AccountId, StringComparison.Ordinal);
+            GroupItem oldGroup = groups.SelectedItem as GroupItem;
+            string oldId = accountChanged || oldGroup == null ? null : oldGroup.Id;
+            current = result;
+            UpdateWindowTitle();
+            updatingFilters = true;
+            try
+            {
+                groups.Items.Clear();
+                groups.Items.Add(new GroupItem { Id = null, Name = "全部已读取群聊" });
+                foreach (IGrouping<string, HistoryRecord> group in (result.Records ?? new List<HistoryRecord>()).GroupBy(r => r.GroupId).OrderBy(g => g.First().GroupName, StringComparer.CurrentCulture))
+                {
+                    string name = group.Select(r => r.GroupName).FirstOrDefault(n => !String.IsNullOrWhiteSpace(n));
+                    groups.Items.Add(new GroupItem { Id = group.Key, Name = String.IsNullOrWhiteSpace(name) ? "群名不可取得" : name });
+                }
+                groups.SelectedIndex = 0;
+                if (oldId != null)
+                    for (int i = 1; i < groups.Items.Count; i++)
+                        if (String.Equals(((GroupItem)groups.Items[i]).Id, oldId, StringComparison.Ordinal)) { groups.SelectedIndex = i; break; }
+                if (accountChanged) { start.Checked = false; end.Checked = false; everyone.Checked = false; }
+                groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = true;
+            }
+            finally { updatingFilters = false; }
+            coverageValue.Text = String.IsNullOrWhiteSpace(result.Coverage) ? "范围未知，不代表全部历史" : result.Coverage;
+            lastSuccessValue.Text = String.IsNullOrWhiteSpace(result.LastSuccess) ? "尚无" : result.LastSuccess;
+            ApplyFilters();
+        }
+
+        public void ClearHistory(string reason)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) { BeginInvoke(new Action<string>(ClearHistory), reason); return; }
+            current = null;
+            UpdateWindowTitle();
+            filtered.Clear();
+            page = 0;
+            grid.Rows.Clear();
+            selectedBody.Clear();
+            updatingFilters = true;
+            groups.Items.Clear();
+            groups.Items.Add(new GroupItem { Id = null, Name = "全部已读取群聊" });
+            groups.SelectedIndex = 0;
+            start.Checked = false;
+            end.Checked = false;
+            everyone.Checked = false;
+            groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = false;
+            updatingFilters = false;
+            previousButton.Enabled = nextButton.Enabled = false;
+            pageCaption.Text = "";
+            resultCaption.Text = String.IsNullOrWhiteSpace(reason) ? "尚未读取历史，不能据此判断是否有人 @ 过你" : reason;
+            coverageValue.Text = "尚未验证";
+            lastSuccessValue.Text = "尚无";
+        }
+
+        private void ApplyFilters()
+        {
+            if (updatingFilters || current == null) return;
+            if (start.Checked && end.Checked && start.Value.Date > end.Value.Date)
+            {
+                filtered.Clear();
+                page = 0;
+                RenderPage();
+                resultCaption.Text = "开始日期不能晚于结束日期，请调整日期筛选。";
+                return;
+            }
+            GroupItem group = groups.SelectedItem as GroupItem;
+            filtered = HistoryFilter.Filter(current.Records ?? new List<HistoryRecord>(), group == null ? null : group.Id,
+                start.Checked ? (DateTime?)start.Value.Date : null,
+                end.Checked ? (DateTime?)end.Value.Date : null, everyone.Checked);
+            page = 0;
+            RenderPage();
+        }
+
+        private void RenderPage()
+        {
+            grid.SuspendLayout();
+            try
+            {
+                grid.Rows.Clear();
+                selectedBody.Clear();
+                foreach (HistoryRecord record in filtered.Skip(page * PageSize).Take(PageSize))
+                {
+                    string body = String.IsNullOrEmpty(record.Body) ? "正文不可取得" : record.Body;
+                    string snippet = body.Replace("\r", " ").Replace("\n", " ");
+                    if (snippet.Length > 180) snippet = snippet.Substring(0, 180) + "…";
+                    int row = grid.Rows.Add(String.IsNullOrWhiteSpace(record.GroupName) ? "群名不可取得" : record.GroupName,
+                        String.IsNullOrWhiteSpace(record.SenderName) ? "发送人不可取得" : record.SenderName,
+                        DateTimeOffset.FromUnixTimeSeconds(record.Timestamp).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), MentionLabel(record.MentionType), snippet);
+                    grid.Rows[row].Tag = record;
+                }
+                if (grid.Rows.Count > 0) { grid.CurrentCell = grid.Rows[0].Cells[0]; grid.Rows[0].Selected = true; }
+            }
+            finally { grid.ResumeLayout(); }
+            ShowSelectedBody();
+            int pages = Math.Max(1, (filtered.Count + PageSize - 1) / PageSize);
+            pageCaption.Text = String.Format("第 {0} / {1} 页", page + 1, pages);
+            previousButton.Enabled = page > 0;
+            nextButton.Enabled = (page + 1) * PageSize < filtered.Count;
+            UpdateResultCaption();
+        }
+
+        private void UpdateResultCaption()
+        {
+            if (current == null) return;
+            string scope = current.Complete ? "已读取范围" : "本次已取得范围（不完整）";
+            resultCaption.Text = filtered.Count == 0
+                ? scope + "内暂无符合筛选的提及"
+                : String.Format("{0} · 筛选 {1} 条 · 每页 {2} 条", scope, filtered.Count, PageSize);
+            if (isReading) resultCaption.Text = "上次结果 · " + resultCaption.Text;
+        }
+
+        private void ShowSelectedBody()
+        {
+            if (selectedBody == null) return;
+            HistoryRecord record = grid.CurrentRow == null ? null : grid.CurrentRow.Tag as HistoryRecord;
+            selectedBody.Text = record == null ? "" : String.IsNullOrEmpty(record.Body) ? "正文不可取得" : record.Body;
+        }
+
+        private static string MentionLabel(string type)
+        {
+            if (type == "direct") return "直接 @我";
+            if (type == "all") return "@所有人";
+            if (type == "direct+all") return "@我 / @所有人";
+            return "提及类型未知";
+        }
+
+        private void AddColumn(string name, string heading, float weight, int minimumWidth)
+        {
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = heading, FillWeight = weight, MinimumWidth = minimumWidth, SortMode = DataGridViewColumnSortMode.NotSortable });
+        }
+
+        private Button MakeButton(string text)
+        {
+            Button button = new Button { Text = text, BackColor = Color.White, ForeColor = Green, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new Padding(3), AutoSize = false };
+            button.FlatAppearance.BorderColor = Color.FromArgb(204, 219, 210);
+            button.FlatAppearance.BorderSize = 1;
+            return button;
+        }
+
+        private static Label MakeLabel(string text, Font font, Color color)
+        {
+            return new Label { Text = text, Font = font, ForeColor = color, BackColor = Color.Transparent, Margin = Padding.Empty, AutoSize = false };
+        }
+
+        private Control MakeFact(string title, string value, out Label valueLabel)
+        {
+            Panel panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            Label caption = MakeLabel(title, smallFont, Muted);
+            caption.Dock = DockStyle.Top;
+            caption.Height = 21;
+            valueLabel = MakeLabel(value, bodyFont, Ink);
+            valueLabel.Dock = DockStyle.Fill;
+            valueLabel.AutoEllipsis = true;
+            panel.Controls.Add(valueLabel);
+            panel.Controls.Add(caption);
+            return panel;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                Hide();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!AllowClose && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+            base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                titleFont.Dispose();
+                headingFont.Dispose();
+                smallFont.Dispose();
+                bodyFont.Dispose();
+            }
+        }
+    }
+}

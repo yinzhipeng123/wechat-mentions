@@ -1,0 +1,27 @@
+/build/
+/dist/
+/.venv/
+__pycache__/
+*.pyc
+
+# Local planning, editor settings, and publication helpers
+/openspec/
+/.idea/
+/.vscode/
+/.pytest_cache/
+
+# Runtime settings, credentials, and chat database material
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+settings.ini
+data-root.txt
+/work/
