@@ -232,6 +232,7 @@ namespace WechatMentions
                     Resizable = DataGridViewTriState.True, SortMode = DataGridViewColumnSortMode.NotSortable });
             grid.InitializeFilters(new[] { "account", "conversation", "sender", "recipient", "direction", "timestamp", "original_name", "kind", "quality", "status" });
             grid.SelectionChanged += delegate { ShowDetail(); };
+            UiCopy.AttachGrid(grid);
             results.Controls.Add(grid, 0, 0);
             var footer = Flow();
             previous = Button("上一页", "备份清单上一页", 85); next = Button("下一页", "备份清单下一页", 85);
@@ -271,6 +272,7 @@ namespace WechatMentions
             detailSplit.SizeChanged += delegate { KeepSplitsInBounds(); };
             Load += delegate { FitWorkingArea(); };
             Shown += delegate { FitInitialLayout(); };
+            UiCopy.AttachTextControls(this);
             ResumeLayout(true);
         }
 
@@ -540,12 +542,13 @@ namespace WechatMentions
             BackupRecord record = SelectedRecord();
             openDirectory.Enabled = record != null;
             string reason = record == null ? "" : BackupText.AttachmentReason(record.error_code);
-            detail.Text = record == null ? "清单记录附件的收发关系；只有已备份的完整副本才可以脱离微信缓存使用。" :
+            detail.Text = record == null ? "清单保留每次收发记录；同账号相同内容按内容去重，可共用一份备份文件。只有已备份的完整副本才可以脱离微信缓存使用。" :
                 "状态：" + BackupText.Status(record.status) + " · " + BackupText.Quality(record.quality) + " · 备份时间：" + BackupText.Time(record.backup_time) + Environment.NewLine +
                 (String.IsNullOrEmpty(record.relative_path) && !String.IsNullOrEmpty(record.preview_path) ? "预览位置：" + record.preview_path :
                 "保存位置：" + (String.IsNullOrEmpty(record.relative_path) ? "尚无完整副本" : record.relative_path)) +
                 (record.size.HasValue ? " · " + record.size.Value.ToString("N0") + " 字节" : "") + Environment.NewLine +
-                (!String.IsNullOrEmpty(reason) ? reason : String.IsNullOrEmpty(record.sha256) ? "本机缺失不代表已过期。工具会重试后来下载完成的附件；仅缩略图不算完整备份。" : "SHA-256：" + record.sha256);
+                (!String.IsNullOrEmpty(reason) ? reason : String.IsNullOrEmpty(record.sha256) ? "本机缺失不代表已过期。工具会重试后来下载完成的附件；仅缩略图不算完整备份。" : "SHA-256：" + record.sha256) + Environment.NewLine +
+                "同账号相同内容可共用保存位置，每次收发仍单独记录；修改或删除共用文件会影响关联记录。";
         }
 
         private async Task SaveConfiguration(bool changeEnabled)

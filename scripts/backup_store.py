@@ -277,6 +277,13 @@ class ManifestStore:
         try:
             if not existed:
                 self._initialize(account_name)
+            if create:
+                # Optional indexes keep schema 1 and existing successful copies
+                # intact. Read-only catalog/query operations never migrate data.
+                with self.connection:
+                    self.connection.execute("CREATE INDEX IF NOT EXISTS copies_content ON copies(size,sha256,status)")
+                    self.connection.execute("CREATE INDEX IF NOT EXISTS events_target ON events(relative_path)")
+                    self.connection.execute("CREATE INDEX IF NOT EXISTS events_preview ON events(preview_path)")
             if create and account_name:
                 self.set_metadata("account_name", account_name)
         except BaseException:
@@ -341,6 +348,15 @@ class ManifestStore:
     def clear_retry(self, identity):
         with self.connection:
             self.connection.execute("DELETE FROM metadata WHERE key=?", ("retry:" + identity,))
+
+    def content_candidates(self, size, sha256, quality):
+        """Hints only: callers must verify the actual account-local file bytes."""
+        preview = 1 if quality == "preview" else 0
+        rows = self.connection.execute(
+            "SELECT DISTINCT target FROM copies WHERE size=? AND sha256=? "
+            "AND status='complete' AND (quality='preview')=? ORDER BY target",
+            (size, sha256, preview))
+        return [row[0] for row in rows]
 
     def upsert_event(self, event):
         item = normalized_event(event, self.account_id)

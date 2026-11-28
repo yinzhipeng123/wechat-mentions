@@ -27,9 +27,9 @@ namespace WechatMentions
             Directory.CreateDirectory(root);
             try
             {
-                foreach (bool backup in new[] { false, true })
+                foreach (string readerKind in new[] { "history", "backup", "communication" })
                     foreach (string mode in new[] { "malformed", "stdin-closed", "cancel" })
-                        RunCase(root, backup, mode);
+                        RunCase(root, readerKind, mode);
                 TestStartFailure();
                 Console.WriteLine("PASS: " + assertions + " process lifecycle assertions (synthetic helpers only).");
                 return 0;
@@ -90,15 +90,15 @@ namespace WechatMentions
             Check(File.Exists(path), "synthetic helper reached expected stage");
         }
 
-        private static void RunCase(string root, bool backup, string mode)
+        private static void RunCase(string root, string readerKind, string mode)
         {
-            string directory = Path.Combine(root, (backup ? "backup-" : "history-") + mode);
+            string directory = Path.Combine(root, readerKind + "-" + mode);
             Directory.CreateDirectory(directory);
             Func<ProcessStartInfo> factory = () => Start(directory, mode);
             Task work;
             Action cancel;
             IDisposable owner;
-            if (backup)
+            if (readerKind == "backup")
             {
                 BackupWorker worker = new BackupWorker(factory);
                 owner = worker;
@@ -106,6 +106,17 @@ namespace WechatMentions
                 var request = new Dictionary<string, object> { { "action", "backup_verify" }, { "backupRoot", "synthetic-unused-root" } };
                 if (mode == "stdin-closed") request["syntheticPayload"] = new string('x', 4 * 1024 * 1024);
                 work = worker.OfflineAsync(request);
+            }
+            else if (readerKind == "communication")
+            {
+                CommunicationWorker worker = new CommunicationWorker(account => new ReaderSource {
+                    Root = mode == "stdin-closed" ? new string('x', 4 * 1024 * 1024) : "synthetic-unused-root",
+                    Version = HistoryWorker.SupportedVersion, IdentityStamp = "synthetic",
+                    AccountId = account.Id, Processes = new List<ReaderProcess>()
+                }, factory);
+                owner = worker;
+                cancel = worker.Cancel;
+                work = worker.ReadAsync(new AccountOption { Id = "synthetic-account" }, status => { });
             }
             else
             {

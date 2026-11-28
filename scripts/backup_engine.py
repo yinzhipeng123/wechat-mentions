@@ -101,16 +101,87 @@ class BackupEngine:
         with self.store.connection:
             self.store.connection.execute("UPDATE copies SET " + ",".join(key + "=?" for key in values) + " WHERE event_id=? AND quality=?", (*values.values(), identity, quality))
 
-    def _finish(self, identity, quality, row):
+    def _update_target_events(self, relative, size=None, sha=None, missing=False, error_code=""):
+        # Only the current, user-visible reference is affected. An old preview
+        # or superseded quality must not downgrade a healthy full backup.
+        if not relative:
+            return
+        rows = self.store.connection.execute(
+            "SELECT e.event_id,e.relative_path,e.size,e.sha256,"
+            "c.size AS preview_size,c.sha256 AS preview_sha FROM events e "
+            "LEFT JOIN copies c ON c.event_id=e.event_id AND c.quality='preview' "
+            "WHERE e.relative_path=? OR (e.relative_path='' AND e.preview_path=?)",
+            (relative, relative)).fetchall()
+        for event in rows:
+            preview = not event["relative_path"]
+            expected_size = event["preview_size"] if preview else event["size"]
+            expected_sha = event["preview_sha"] if preview else event["sha256"]
+            if missing:
+                status, code = "target_missing", "TARGET_MISSING"
+            elif size is not None and size == expected_size and sha == expected_sha:
+                status, code = ("preview_only" if preview else "backed_up"), ""
+            else:
+                status, code = "target_modified", error_code or "TARGET_MODIFIED"
+            self.store.connection.execute("UPDATE events SET status=?,error_code=? WHERE event_id=?",
+                                          (status, code, event["event_id"]))
+
+    def _sync_target(self, relative, size=None, sha=None, missing=False, error_code=""):
+        with self.store.connection:
+            self._update_target_events(relative, size, sha, missing, error_code)
+
+    def _inspect_target(self, relative):
+        """Hash the real file and refresh every active reference in this account."""
+        try:
+            target = checked_child(self.store.folder, relative)
+            before = _signature(target.stat())
+            size, sha = _hash_file(target, self.cancel)
+            if before != _signature(plain_path(target).stat()):
+                raise BackupError("TARGET_CHANGED")
+        except FileNotFoundError:
+            self._sync_target(relative, missing=True)
+            return None
+        except (OSError, BackupError) as error:
+            if isinstance(error, BackupError) and error.code == "CANCELLED":
+                raise
+            self._sync_target(relative, error_code=_error_code(error))
+            return None
+        self._sync_target(relative, size, sha)
+        return {"target": relative, "signature": before, "size": size, "sha256": sha}
+
+    def _duplicate_candidates(self, row, quality):
+        for relative in self.store.content_candidates(row["size"], row["sha256"], quality):
+            _cancelled(self.cancel)
+            candidate = self._inspect_target(relative)
+            if candidate and candidate["size"] == row["size"] and candidate["sha256"] == row["sha256"]:
+                yield candidate
+
+    def _candidate_unchanged(self, candidate):
+        try:
+            target = checked_child(self.store.folder, candidate["target"])
+            if _signature(target.stat()) == candidate["signature"]:
+                return True
+        except (OSError, BackupError):
+            pass
+        # A changed/deleted candidate is never accepted based on a stale digest.
+        self._inspect_target(candidate["target"])
+        return False
+
+    def _finish(self, identity, quality, row, preserve_current=False, active_publication=False):
         status = "preview_only" if quality == "preview" else "backed_up"
         now = row.get("backup_time") or int(time.time())
+        current = self.store.get(identity) if preserve_current else None
+        active_publication = active_publication or (current and (current["status"] == "copying" or current["error_code"] == "COMMIT_PENDING"))
+        superseded = (current and current["relative_path"]
+                      and ((current["quality"] != quality and not active_publication)
+                           or (current["status"] == "backed_up" and current["relative_path"] != row["target"])))
         with self.store.connection:
             self.store.connection.execute("UPDATE copies SET status='complete',partial='',backup_time=?,error_code='' WHERE event_id=? AND quality=?", (now, identity, quality))
             if quality == "preview":
-                self.store.connection.execute("UPDATE events SET preview_path=?,status=CASE WHEN status='backed_up' THEN status ELSE 'preview_only' END,quality=CASE WHEN status='backed_up' THEN quality ELSE 'preview' END,error_code='' WHERE event_id=?", (row["target"], identity))
-            else:
+                self.store.connection.execute("UPDATE events SET preview_path=?,status=CASE WHEN relative_path<>'' THEN status ELSE 'preview_only' END,quality=CASE WHEN relative_path<>'' THEN quality ELSE 'preview' END,error_code=CASE WHEN relative_path<>'' THEN error_code ELSE '' END WHERE event_id=?", (row["target"], identity))
+            elif not superseded:
                 self.store.connection.execute("UPDATE events SET status=?,quality=?,relative_path=?,size=?,sha256=?,backup_time=?,error_code='' WHERE event_id=?", (status, quality, row["target"], row["size"], row["sha256"], now, identity))
                 self.store.connection.execute("DELETE FROM metadata WHERE key=?", ("retry:" + identity,))
+            self._update_target_events(row["target"], row["size"], row["sha256"])
 
     def _owned_partial(self, row):
         partial = row.get("partial", "")
@@ -151,8 +222,17 @@ class BackupEngine:
         quality = resource.get("quality", "unknown")
         if resource.get("account_id") != self.store.account_id:
             raise BackupError("ACCOUNT_MISMATCH")
+        preserve_full = quality == "preview" and bool(existing["relative_path"])
+        if preserve_full:
+            # A secondary preview task cannot replace the state of the primary
+            # full reference, including while copying, failing or cancelling.
+            self._inspect_target(existing["relative_path"])
+            existing = self.store.get(identity)
+            if existing["status"] == "backed_up":
+                return existing
         if not resource.get("association_verified"):
-            self.store.mark_status(identity, "ambiguous", "ASSOCIATION_UNVERIFIED")
+            if not preserve_full:
+                self.store.mark_status(identity, "ambiguous", "ASSOCIATION_UNVERIFIED")
             return self.store.get(identity)
         if quality not in QUALITIES or quality == "unknown":
             self.store.mark_status(identity, "unsupported", "RESOURCE_ROLE_UNKNOWN")
@@ -164,7 +244,8 @@ class BackupEngine:
         # verified complete-resource evidence, and an expected length or validator.
         validator = resource.get("validator")
         if not resource.get("complete") or (expected is None and not callable(validator)):
-            self.store.mark_status(identity, "pending", "COMPLETENESS_UNVERIFIED", quality)
+            if not preserve_full:
+                self.store.mark_status(identity, "pending", "COMPLETENESS_UNVERIFIED", quality)
             return self.store.get(identity)
         source = None
         row = None
@@ -192,7 +273,9 @@ class BackupEngine:
                     if size == old_copy["size"] and sha == old_copy["sha256"]:
                         self._finish(identity, quality, old_copy)
                         return self.store.get(identity)
-                    self.store.mark_status(identity, "target_modified", "TARGET_MODIFIED")
+                    self._sync_target(old_copy["target"], size, sha)
+                    if not preserve_full:
+                        self.store.mark_status(identity, "target_modified", "TARGET_MODIFIED")
                     return self.store.get(identity)
             target_relative = old_copy["target"] if old_copy else self.store.target_name(existing, identity, quality, resource.get("extension", ""))
             if retry and existing["status"] == "target_modified":
@@ -211,7 +294,8 @@ class BackupEngine:
                 self._remove_partial(old_copy)
             with self.store.connection:
                 self.store.connection.execute("INSERT OR REPLACE INTO copies(event_id,quality,status,target,partial) VALUES(?,?,'copying',?,?)", (identity, quality, target_relative, partial_relative))
-                self.store.connection.execute("UPDATE events SET status='copying',error_code='' WHERE event_id=?", (identity,))
+                if not preserve_full:
+                    self.store.connection.execute("UPDATE events SET status='copying',error_code='' WHERE event_id=?", (identity,))
             row = self._copy_row(identity, quality)
             self._checkpoint("registered")
             with source.open("rb") as input_stream, partial.open("xb") as output_stream:
@@ -250,6 +334,30 @@ class BackupEngine:
             self._set_copy(identity, quality, status="ready", size=writer.size, sha256=writer.sha.hexdigest())
             row = self._copy_row(identity, quality)
             self._checkpoint("journaled")
+            for candidate in self._duplicate_candidates(row, quality):
+                self._checkpoint("dedup_candidate")
+                if not self._candidate_unchanged(candidate):
+                    continue
+                # Retain ownership of the original partial until it is gone.
+                # If interrupted here, the old ready journal simply retries.
+                self._remove_partial(row)
+                self._checkpoint("dedup_partial_removed")
+                if not self._candidate_unchanged(candidate):
+                    raise BackupError("DEDUP_TARGET_CHANGED")
+                unshared_target = row["target"]
+                self._set_copy(identity, quality, target=candidate["target"], partial="")
+                row = self._copy_row(identity, quality)
+                self._checkpoint("dedup_journaled")
+                if not self._candidate_unchanged(candidate):
+                    # The candidate disappeared after publication was planned.
+                    # Keep the failed task on its own unused path for retry,
+                    # without taking ownership of the shared/modified file.
+                    self._set_copy(identity, quality, target=unshared_target)
+                    row = self._copy_row(identity, quality)
+                    raise BackupError("DEDUP_TARGET_CHANGED")
+                self._finish(identity, quality, row)
+                self._checkpoint("dedup_committed")
+                return self.store.get(identity)
             plain_path(partial)
             plain_path(target)
             if target.exists():
@@ -268,25 +376,28 @@ class BackupEngine:
             code = _error_code(error)
             # Published files are preserved even if committing the manifest failed.
             if row:
+                cleanup_pending = False
                 try:
                     self._remove_partial(row)
-                except OSError:
-                    pass
+                except (OSError, BackupError):
+                    cleanup_pending = True
                 target = checked_child(self.store.folder, row["target"])
-                if target.exists() and row.get("sha256"):
+                if cleanup_pending or (target.exists() and row.get("sha256")):
                     # Keep the durable ready journal for recover().
                     if code == "CANCELLED":
                         raise BackupError(code) from None
-                    self.store.mark_status(identity, "failed", "COMMIT_PENDING")
+                    if not preserve_full:
+                        self.store.mark_status(identity, "failed", "CLEANUP_PENDING" if cleanup_pending else "COMMIT_PENDING")
                     return self.store.get(identity)
                 self._set_copy(identity, quality, status="failed", partial="", error_code=code)
-            status = {"CANCELLED": "cancelled", "SOURCE_CHANGED": "pending", "SOURCE_LENGTH_MISMATCH": "pending", "LENGTH_MISMATCH": "pending", "TARGET_EXISTS": "target_modified"}.get(code, "failed")
+            status = {"CANCELLED": "cancelled", "SOURCE_CHANGED": "pending", "SOURCE_LENGTH_MISMATCH": "pending", "LENGTH_MISMATCH": "pending", "DEDUP_TARGET_CHANGED": "pending", "TARGET_EXISTS": "target_modified"}.get(code, "failed")
             if code in ("IMAGE_FORMAT_UNSUPPORTED", "WXGF_LAYOUT_UNSUPPORTED", "WXGF_MULTIFRAME_UNSUPPORTED",
                         "WXGF_SIZE_UNSUPPORTED", "IMAGE_DIMENSIONS_UNSUPPORTED", "IMAGE_CONVERTER_UNAVAILABLE"):
                 status = "unsupported"
             if isinstance(error, FileNotFoundError):
                 status, code = "missing", "LOCAL_COPY_UNAVAILABLE"
-            self.store.mark_status(identity, status, code, quality)
+            if not preserve_full:
+                self.store.mark_status(identity, status, code, quality)
             if code == "CANCELLED":
                 raise BackupError(code) from None
             return self.store.get(identity)
@@ -299,52 +410,50 @@ class BackupEngine:
             row = dict(raw)
             target = checked_child(self.store.folder, row["target"])
             identity, quality = row["event_id"], row["quality"]
+            initial_event = self.store.get(identity)
+            active_publication = initial_event["status"] == "copying" or initial_event["error_code"] == "COMMIT_PENDING"
             if target.exists():
-                size, sha = _hash_file(target, self.cancel)
-                if row["sha256"] and size == row["size"] and sha == row["sha256"]:
-                    self._finish(identity, quality, row)
+                candidate = self._inspect_target(row["target"])
+                if candidate and row["sha256"] and candidate["size"] == row["size"] and candidate["sha256"] == row["sha256"]:
                     self._remove_partial(row)
+                    self._finish(identity, quality, row, preserve_current=True, active_publication=active_publication)
                     summary["recovered"] += 1
                     continue
-                self._set_copy(identity, quality, status="failed", error_code="TARGET_CONFLICT")
-                self.store.mark_status(identity, "target_modified", "TARGET_CONFLICT")
+                self._remove_partial(row)
+                self._set_copy(identity, quality, status="failed", partial="", error_code="TARGET_CONFLICT")
+                current = self.store.get(identity)
+                if not current["relative_path"] or current["relative_path"] == row["target"]:
+                    self.store.mark_status(identity, "target_modified", "TARGET_CONFLICT")
                 summary["conflicts"] += 1
             else:
+                self._sync_target(row["target"], missing=True)
                 self._remove_partial(row)
                 self._set_copy(identity, quality, status="failed", partial="", error_code="INTERRUPTED")
-                self.store.mark_status(identity, "pending", "INTERRUPTED")
+                current = self.store.get(identity)
+                if not current["relative_path"] or current["relative_path"] == row["target"]:
+                    self.store.mark_status(identity, "pending", "INTERRUPTED")
                 summary["retry"] += 1
         return summary
 
     def verify(self, filters=None):
         summary = {"checked": 0, "available": 0, "missing": 0, "modified": 0}
         identities = [row["event_id"] for row in self.store.iter_rows(filters)]
+        inspected = set()
         for identity in identities:
             _cancelled(self.cancel)
             event = self.store.get(identity)
             relative = event["relative_path"] or event["preview_path"]
             if not relative:
                 continue
-            is_preview = not event["relative_path"]
-            copy = self._copy_row(identity, "preview") if is_preview else None
-            expected_size = copy["size"] if copy else event["size"]
-            expected_sha = copy["sha256"] if copy else event["sha256"]
             summary["checked"] += 1
-            target = checked_child(self.store.folder, relative)
-            if not target.exists():
-                self.store.mark_status(identity, "target_missing", "TARGET_MISSING")
+            if relative not in inspected:
+                self._inspect_target(relative)
+                inspected.add(relative)
+            current = self.store.get(identity)
+            if current["status"] == "target_missing":
                 summary["missing"] += 1
-                continue
-            try:
-                size, sha = _hash_file(target, self.cancel)
-            except BackupError as error:
-                if error.code == "CANCELLED":
-                    raise
-                size, sha = None, None
-            if size != expected_size or sha != expected_sha:
-                self.store.mark_status(identity, "target_modified", "TARGET_MODIFIED")
+            elif current["status"] == "target_modified":
                 summary["modified"] += 1
             else:
-                self.store.mark_status(identity, "preview_only" if is_preview else "backed_up")
                 summary["available"] += 1
         return summary

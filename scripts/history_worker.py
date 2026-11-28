@@ -237,6 +237,9 @@ def main():
         emit({"type": "error", "code": "UNSUPPORTED_VERSION"})
         return 2
     explicit = "accountId" in config
+    if config.get("action") == "communication_summary" and not explicit:
+        emit({"type": "error", "code": "ACCOUNT_REQUIRED"})
+        return 2
     identity = config.get("accountId") if explicit else current_username(root)
     if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", identity):
         emit({"type": "error", "code": "ACCOUNT_UNKNOWN"})
@@ -394,6 +397,29 @@ def main():
             cancelled.require_active(force=True)
             summary.update(sourcePid=source_pid, filesRead=len(snapshots), filesTotal=len(sources))
             emit({"type": "backup_scan", "summary": summary})
+            return 0
+        if config.get("action") == "communication_summary":
+            from communication_reader import read_communication
+            read_at = int(time.time())
+            result = _read_guarded(read_communication, snapshots, identity, contacts, guard=cancelled,
+                                   progress=progress, shard_epochs=shard_epochs, now=read_at)
+            cancelled.require_active(force=True)
+            if result.get("accountId") != identity:
+                raise WorkerCancelled("ACCOUNT_CHANGED")
+            result["failures"].extend(failures)
+            result["coverage"]["filesTotal"] = len(sources)
+            result["coverage"]["complete"] = bool(result["coverage"]["complete"] and not failures)
+            result["sourcePid"] = source_pid
+            result["readAt"] = read_at
+            result["accountName"] = account_display_name(contacts, identity, cancelled)
+            cancelled.require_active(force=True)
+            if args.validate_only:
+                emit({"type": "communication_validation", "recordCount": len(result["records"]),
+                      "coverage": result["coverage"], "failures": result["failures"],
+                      "identityBound": result["accountId"] == identity,
+                      "plaintextWillBeRemoved": True, "keyPersisted": False})
+            else:
+                emit({"type": "communication_summary", "data": result})
             return 0
         result = _read_guarded(read_history, snapshots, identity, contacts, guard=cancelled, progress=progress,
                                shard_epochs=shard_epochs)

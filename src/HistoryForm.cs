@@ -44,6 +44,7 @@ namespace WechatMentions
         public event EventHandler CancelRequested;
         public event EventHandler AccountSelectionChanged;
         public event EventHandler BackupRequested;
+        public event EventHandler CommunicationRequested;
         public event EventHandler<ReplyMarkEventArgs> ReplyMarkRequested;
         public int SelectionGeneration { get; set; }
         public bool AllowClose { get; set; }
@@ -69,12 +70,13 @@ namespace WechatMentions
 
         public HistoryForm()
         {
+            SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            titleFont = new Font("Microsoft YaHei UI", 22F, FontStyle.Bold, GraphicsUnit.Pixel);
-            headingFont = new Font("Microsoft YaHei UI", 17F, FontStyle.Bold, GraphicsUnit.Pixel);
-            smallFont = new Font("Microsoft YaHei UI", 12F, FontStyle.Regular, GraphicsUnit.Pixel);
-            bodyFont = new Font("Microsoft YaHei UI", 14F, FontStyle.Regular, GraphicsUnit.Pixel);
+            titleFont = new Font("Microsoft YaHei UI", 18F, FontStyle.Bold, GraphicsUnit.Point);
+            headingFont = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold, GraphicsUnit.Point);
+            smallFont = new Font("Microsoft YaHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
+            bodyFont = new Font("Microsoft YaHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
             Font = bodyFont;
             Text = "@我的历史消息";
             AccessibleName = "@我的历史消息面板";
@@ -96,7 +98,7 @@ namespace WechatMentions
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 67));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
 
             TableLayoutPanel header = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
@@ -277,6 +279,10 @@ namespace WechatMentions
             AddColumn("body", "消息摘要", 32, 150);
             AddColumn("reply", "回复状态", 23, 160);
             grid.SelectionChanged += delegate { ShowSelectedBody(); };
+            UiCopy.AttachGrid(grid, "复制完整正文", delegate(DataGridViewRow row) {
+                HistoryRecord record = row.Tag as HistoryRecord;
+                return record == null ? null : record.Body;
+            });
             results.Controls.Add(grid, 0, 1);
             Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9, 4, 9, 5), Margin = Padding.Empty };
             Label detailLabel = MakeLabel("选中一条消息查看完整正文（可复制）", smallFont, Muted);
@@ -303,7 +309,6 @@ namespace WechatMentions
             replyActions.Controls.Add(markReplyButton);
             replyActions.Controls.Add(undoReplyButton);
             selectedBody = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(248, 250, 248), ForeColor = Ink, Font = bodyFont, AccessibleName = "选中消息的完整正文" };
-            selectedBody.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Control && e.KeyCode == Keys.A) { selectedBody.SelectAll(); e.SuppressKeyPress = true; } };
             detail.Controls.Add(selectedBody);
             detail.Controls.Add(replyDetail);
             detail.Controls.Add(detailLabel);
@@ -311,18 +316,86 @@ namespace WechatMentions
             results.Controls.Add(detail, 0, 2);
             root.Controls.Add(results, 0, 4);
 
-            Panel footerPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            TableLayoutPanel footerPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+            footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            FlowLayoutPanel footerActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
             Button backupButton = MakeButton("文件与照片备份");
-            backupButton.Dock = DockStyle.Right;
-            backupButton.Width = 160;
+            backupButton.AutoSize = true;
+            backupButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            backupButton.Padding = new Padding(12, 5, 12, 5);
+            backupButton.Margin = new Padding(6, 3, 0, 3);
             backupButton.AccessibleName = "文件与照片备份";
             backupButton.Click += delegate { EventHandler handler = BackupRequested; if (handler != null) handler(this, EventArgs.Empty); };
+            Button communicationButton = MakeButton("沟通助手");
+            communicationButton.AutoSize = true;
+            communicationButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            communicationButton.Padding = new Padding(12, 5, 12, 5);
+            communicationButton.Margin = new Padding(6, 3, 0, 3);
+            communicationButton.AccessibleName = "沟通助手";
+            communicationButton.Click += delegate { EventHandler handler = CommunicationRequested; if (handler != null) handler(this, EventArgs.Empty); };
             Label footer = MakeLabel("拖动悬浮按钮调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
             footer.Dock = DockStyle.Fill;
             footer.TextAlign = ContentAlignment.MiddleLeft;
-            footerPanel.Controls.Add(footer);
-            footerPanel.Controls.Add(backupButton);
+            footer.AutoSize = true;
+            footerPanel.Controls.Add(footer, 0, 0);
+            footerActions.Controls.Add(backupButton);
+            footerActions.Controls.Add(communicationButton);
+            footerPanel.Controls.Add(footerActions, 1, 0);
             root.Controls.Add(footerPanel, 0, 5);
+            UiCopy.AttachTextControls(this);
+            Load += delegate {
+                int minimumContentWidth = MinimumSize.Width - (Width - ClientSize.Width);
+                FitWorkingArea();
+                FitGridTypography();
+                FitMinimumLayout(root, minimumContentWidth);
+            };
+            ResumeLayout(true);
+        }
+
+        private void FitWorkingArea()
+        {
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            Location = new Point(Math.Max(area.Left, Math.Min(Left, area.Right - Width)), Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
+        }
+
+        private void FitGridTypography()
+        {
+            float scale = CurrentAutoScaleDimensions.Height / 96F;
+            grid.ColumnHeadersHeight = Math.Max(grid.ColumnHeadersHeight,
+                grid.ColumnHeadersDefaultCellStyle.Font.Height + (int)Math.Ceiling(10 * scale));
+            grid.RowTemplate.Height = Math.Max(grid.RowTemplate.Height,
+                grid.DefaultCellStyle.Font.Height + (int)Math.Ceiling(8 * scale));
+            foreach (DataGridViewRow row in grid.Rows) row.Height = Math.Max(row.Height, grid.RowTemplate.Height);
+        }
+
+        private void FitMinimumLayout(TableLayoutPanel root, int minimumContentWidth)
+        {
+            PerformLayout();
+            int gridHeight = grid.ColumnHeadersHeight + 3 * grid.RowTemplate.Height + 2;
+            int contentHeight = ClientSize.Height - grid.ClientSize.Height + gridHeight;
+            TableLayoutPanel results = (TableLayoutPanel)grid.Parent;
+            int[] outerRows = root.GetRowHeights(), resultRows = results.GetRowHeights();
+            int minimumCanvas = root.Padding.Vertical + outerRows.Sum() - outerRows[4]
+                + results.Margin.Vertical + results.Padding.Vertical + resultRows.Sum() - resultRows[1]
+                + grid.Margin.Vertical + gridHeight;
+            contentHeight = Math.Max(contentHeight, minimumCanvas);
+            int windowHeight = contentHeight + Height - ClientSize.Height;
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            MinimumSize = new Size(MinimumSize.Width, Math.Min(area.Height, Math.Max(MinimumSize.Height, windowHeight)));
+            if (area.Height >= windowHeight && ClientSize.Width >= minimumContentWidth) return;
+
+            // On a smaller display, preserve readable controls and allow the page
+            // to scroll instead of compressing the message list or details away.
+            AutoScroll = true;
+            root.Dock = DockStyle.Top;
+            root.MinimumSize = new Size(Math.Max(0, minimumContentWidth), contentHeight);
+            root.Height = Math.Max(ClientSize.Height, contentHeight);
         }
 
         public void SetAccounts(List<AccountOption> options, string preferredId)

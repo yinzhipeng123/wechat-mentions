@@ -197,7 +197,9 @@ class ScanWorkflowTests(unittest.TestCase):
             self.assertEqual(page["total"], 2)
             self.assertEqual({row["timestamp"] for row in page["records"]}, {50, 100})
             self.assertFalse(list(store.folder.rglob("*.partial")))
-            self.assertEqual(len(list(store.folder.rglob("*.txt"))), 2)
+            self.assertEqual(len({row["event_id"] for row in page["records"]}), 2)
+            self.assertEqual(len({row["relative_path"] for row in page["records"]}), 1)
+            self.assertEqual(len(list(store.folder.rglob("*.txt"))), 1)
 
     def test_failed_shard_never_advances_success_checkpoint(self):
         self.scan([])

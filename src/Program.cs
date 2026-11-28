@@ -12,8 +12,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.4.2.0")]
-[assembly: AssemblyFileVersion("0.4.2.0")]
+[assembly: AssemblyVersion("0.5.3.0")]
+[assembly: AssemblyFileVersion("0.5.3.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -80,6 +80,7 @@ namespace WechatMentions
         private bool userCancelled;
         private readonly ReplyStateStore replyStates;
         private readonly BackupForm backup;
+        private readonly CommunicationForm communication;
         private readonly BackupScheduler backupScheduler;
         private BackupSettings backupSettings;
         private readonly string backupSettingsPath;
@@ -97,18 +98,22 @@ namespace WechatMentions
             backupSettingsPath = Path.Combine(AppSettings.DirectoryPath, "backup-settings.json");
             backupSettings = BackupSettings.Load(backupSettingsPath);
             backup = new BackupForm(backupSettings);
+            communication = new CommunicationForm();
             backupScheduler = new BackupScheduler(backupSettings);
             backupScheduler.Changed += delegate { backup.ShowSchedule(backupScheduler.Statuses, backupScheduler.IsRunning, backupScheduler.NextCheck); };
             backup.SettingsRequested += SaveBackupSettings;
-            backup.CheckRequested += delegate(string accountId) { backupScheduler.CheckNow(accountId); backupScheduler.Tick(refreshing || pendingRead || accountsLoading); };
+            backup.CheckRequested += delegate(string accountId) { backupScheduler.CheckNow(accountId); backupScheduler.Tick(refreshing || pendingRead || accountsLoading || communication.IsReading); };
             backup.CancelBackupRequested += delegate { backupScheduler.CancelCurrentCycle(); };
+            communication.ReadRequested += delegate { backupScheduler.YieldToForeground(); };
             floating = new FloatingButtonForm();
             history.Icon = appIcon;
             backup.Icon = appIcon;
+            communication.Icon = appIcon;
             floating.Icon = appIcon;
             menu = new ContextMenuStrip();
             menu.Items.Add("打开 @我 面板", null, delegate { OpenPanel(); });
             menu.Items.Add("文件与照片备份", null, delegate { OpenBackups(); });
+            menu.Items.Add("沟通助手", null, delegate { OpenCommunications(); });
             menu.Items.Add("重新检测本机账号", null, delegate { LoadAccounts(); });
             alwaysItem = new ToolStripMenuItem("始终显示悬浮按钮");
             alwaysItem.CheckOnClick = true;
@@ -138,6 +143,7 @@ namespace WechatMentions
             history.AccountSelectionChanged += delegate { SelectAccount(); };
             history.ReplyMarkRequested += HandleReplyMark;
             history.BackupRequested += delegate { OpenBackups(); };
+            history.CommunicationRequested += delegate { OpenCommunications(); };
             tray = new NotifyIcon { Icon = appIcon, Text = "@我 · 历史提及汇总", ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += delegate { OpenPanel(); };
             // Ensure the hidden floating form has applied its DPI scale before positioning.
@@ -149,7 +155,7 @@ namespace WechatMentions
                 if (wake.WaitOne(0)) OpenPanel();
                 UpdateVisibility();
                 CheckIdentity();
-                backupScheduler.Tick(refreshing || pendingRead || accountsLoading);
+                backupScheduler.Tick(refreshing || pendingRead || accountsLoading || communication.IsReading);
             };
             timer.Start();
             OpenPanel();
@@ -192,6 +198,13 @@ namespace WechatMentions
             UpdateVisibility();
         }
 
+        private void OpenCommunications()
+        {
+            if (exiting) return;
+            communication.OpenFor(history.SelectedAccountId);
+            UpdateVisibility();
+        }
+
         private void SaveBackupSettings(BackupSettings proposed)
         {
             string error;
@@ -210,6 +223,7 @@ namespace WechatMentions
             if (!backupSettings.AccountsConfigured) backupSettings.AccountIds = accounts.Select(account => account.Id).ToList();
             backup.SetSettings(backupSettings);
             backup.SetLocalAccounts(accounts);
+            communication.SetLocalAccounts(accounts);
             backupScheduler.SetAccounts(accounts);
             if (!backupSettings.AccountsConfigured) backupScheduler.Configure(backupSettings);
         }
@@ -472,14 +486,17 @@ namespace WechatMentions
             Task<HistoryResult> reading = activeReadTask;
             Task stopBackups = backupScheduler.StopAsync();
             Task stopViews = backup.StopAsync();
+            Task stopCommunications = communication.StopAsync();
             try { if (reading != null) await reading; } catch (Exception) { }
-            await Task.WhenAll(stopBackups, stopViews);
+            await Task.WhenAll(stopBackups, stopViews, stopCommunications);
             tray.Visible = false;
             floating.Close();
             history.AllowClose = true;
             history.Close();
             backup.AllowClose = true;
             backup.Close();
+            communication.AllowClose = true;
+            communication.Close();
             base.ExitThreadCore();
         }
 
@@ -488,7 +505,7 @@ namespace WechatMentions
             if (disposing)
             {
                 timer.Dispose(); tray.Dispose(); menu.Dispose();
-                floating.Dispose(); history.Dispose(); backup.Dispose(); appIcon.Dispose();
+                floating.Dispose(); history.Dispose(); backup.Dispose(); communication.Dispose(); appIcon.Dispose();
             }
             base.Dispose(disposing);
         }

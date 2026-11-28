@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compilerPath)) { throw '需要 Windows x64 和 .NET Framework 4.8 编译器。' }
-$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.4.2'
+$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.5.3'
 $testDir = Join-Path $projectRoot 'build'
 New-Item -ItemType Directory -Path $releaseDir, $testDir -Force | Out-Null
 & (Join-Path $projectRoot 'scripts\prepare_ffmpeg.ps1')
@@ -31,10 +31,10 @@ $common = @('/nologo','/optimize+','/warn:4','/warnaserror+','/platform:x64','/c
 & $compilerPath @common '/target:winexe' "/out:$exePath" "/win32icon:$iconPath" "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" @sourcePaths
 if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
 if (-not $SkipTests) {
-    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle','BackupLayout','BackupColumnFilter')) {
+    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle','BackupLayout','BackupColumnFilter','Communication','CommunicationWorker','UiCopy','HistoryLayout')) {
         $testExe = Join-Path $testDir ('WechatMentions.' + $suite + '.Tests.exe')
         $testArguments = @()
-        if ($suite -in @('BackupLayout','BackupColumnFilter')) { $testArguments += "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" }
+        if ($suite -in @('BackupLayout','BackupColumnFilter','Communication','UiCopy','HistoryLayout')) { $testArguments += "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" }
         & $compilerPath @common @testArguments '/target:exe' ('/main:WechatMentions.' + $suite + 'Tests') "/out:$testExe" @sourcePaths (Join-Path $projectRoot ('tests\' + $suite + 'Tests.cs'))
         if ($LASTEXITCODE -ne 0) { throw '测试编译失败。' }
         & $testExe
@@ -76,12 +76,12 @@ New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\FFmpeg') -Destination $licenseDir -Recurse -Force
 $docsDir = Join-Path $releaseDir 'docs'
 New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
-foreach ($document in @('reply-status-adapter.md','attachment-adapter.md','backup-storage.md','ffmpeg-dependency.md')) {
+foreach ($document in @('reply-status-adapter.md','attachment-adapter.md','backup-storage.md','ffmpeg-dependency.md','communication-adapter.md','usage.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\' + $document)) -Destination $docsDir -Force
 }
 $releaseNotesDir = Join-Path $docsDir 'releases'
 New-Item -ItemType Directory -Path $releaseNotesDir -Force | Out-Null
-foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md','v0.4.1.md','v0.4.2.md')) {
+foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md','v0.4.1.md','v0.4.2.md','v0.5.0.md','v0.5.1.md','v0.5.2.md','v0.5.3.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\releases\' + $releaseNotes)) -Destination $releaseNotesDir -Force
 }
 foreach ($package in @('cryptography','zstandard','cffi','pycparser','pyinstaller')) {
@@ -105,7 +105,7 @@ $fileHashes = @(Get-ChildItem -LiteralPath $releaseDir -Recurse -File | Where-Ob
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.FullName.Substring($releaseDir.Length + 1).Replace('\','/')
 })
 [System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256.txt'), ($fileHashes -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.4.2-win-x64.zip'
+$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.5.3-win-x64.zip'
 Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText(($zipPath + '.sha256'), $zipHash + '  ' + [System.IO.Path]::GetFileName($zipPath) + "`r`n", [System.Text.Encoding]::ASCII)

@@ -164,8 +164,12 @@ namespace WechatMentions
                 case "OUTPUT_INVALID": case "IMAGE_CONVERSION_FAILED": case "IMAGE_DIMENSIONS_MISMATCH":
                 case "MD5_MISMATCH": case "HASH_MISMATCH":
                     return "内容未通过完整性或图片解码检查，未保存为成功副本。";
-                case "TARGET_CONFLICT": case "TARGET_EXISTS": case "TARGET_CHANGED":
+                case "TARGET_CONFLICT": case "TARGET_EXISTS": case "TARGET_CHANGED": case "TARGET_MODIFIED":
                     return "备份文件已被改动或存在不同内容；已保留原文件，可显式重试另存副本。";
+                case "DEDUP_TARGET_CHANGED":
+                    return "可复用的备份文件发生变化，本次未复用，后续检查会重试。";
+                case "CLEANUP_PENDING":
+                    return "临时文件暂时无法清理，已保留恢复记录，后续检查会继续处理。";
                 case "DISK_FULL": case "ACCESS_DENIED": case "PERMISSION_DENIED": case "CANCELLED":
                     return Error(code);
                 default: return String.IsNullOrEmpty(code) ? "" : "本次处理未完成，已有记录保留，可稍后重试。";

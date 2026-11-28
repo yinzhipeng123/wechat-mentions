@@ -49,12 +49,14 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(target.stat().st_mtime_ns, before)
         self.assertFalse(list(self.store.folder.rglob("*.partial")))
 
-    def test_same_content_different_messages_have_separate_copies(self):
+    def test_same_content_different_messages_keep_events_and_share_copy(self):
         first = self.engine.process(fixture(), self.resource())
         second = self.engine.process(fixture(message="forwarded"), self.resource())
-        self.assertNotEqual(first["relative_path"], second["relative_path"])
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        self.assertEqual(self.store.query()["total"], 2)
+        self.assertEqual(first["relative_path"], second["relative_path"])
         one, two = self.store.folder / first["relative_path"], self.store.folder / second["relative_path"]
-        self.assertNotEqual(one.stat().st_ino, two.stat().st_ino)
+        self.assertEqual(one.stat().st_ino, two.stat().st_ino)
 
     def test_source_disappears_does_not_delete_completed_copy(self):
         row = self.engine.process(fixture(), self.resource())
@@ -172,6 +174,9 @@ class EngineTests(unittest.TestCase):
     def test_crash_windows_recover_without_duplicate_or_half_success(self):
         for stage in ("registered", "copied", "journaled", "published", "committed"):
             with self.subTest(stage=stage):
+                # Keep this suite on the new-file publication path. Reuse has
+                # separate interruption tests in test_backup_dedup.py.
+                self.source.write_bytes(("synthetic " + stage).encode() * 100)
                 item = fixture(message=stage)
                 def crash(point):
                     if point == stage:
@@ -193,6 +198,7 @@ class EngineTests(unittest.TestCase):
 
     def test_verify_deleted_and_edited_files_preserves_provenance(self):
         first = self.engine.process(fixture(), self.resource())
+        self.source.write_bytes(b"different synthetic content for edited copy")
         second = self.engine.process(fixture(message="other"), self.resource())
         (self.store.folder / first["relative_path"]).unlink()
         edited = self.store.folder / second["relative_path"]
