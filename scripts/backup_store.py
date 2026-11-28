@@ -22,6 +22,56 @@ STATUSES = {"discovered", "pending", "missing", "preview_only", "unsupported", "
             "copying", "backed_up", "failed", "target_missing", "target_modified", "cancelled"}
 QUALITIES = {"original", "complete-compressed", "preview", "unknown"}
 
+# Keep these display labels in sync with BackupText in src/BackupModels.cs.
+# SQL identifiers are fixed here; user input is always bound as a value.
+COLUMN_FILTER_FIELDS = {
+    "account": ("account_name", "account_id"),
+    "conversation": ("conversation_name", "conversation_id"),
+    "sender": ("sender_name", "sender_id"),
+    "recipient": ("recipient_name", "recipient_id"),
+    "direction": ("direction", "NULL"),
+    "timestamp": ("timestamp", "NULL"),
+    "original_name": ("original_name", "NULL"),
+    "kind": ("kind", "NULL"),
+    "quality": ("quality", "NULL"),
+    "status": ("status", "NULL"),
+}
+COLUMN_STATUS_TEXT = {
+    "discovered": "已发现", "pending": "等待本机下载", "waiting_download": "等待本机下载",
+    "missing": "本机副本缺失", "source_missing": "本机副本缺失", "preview_only": "仅有缩略图",
+    "unsupported": "格式不支持", "ambiguous": "来源关联不明", "copying": "正在保存",
+    "backed_up": "已备份", "failed": "备份失败", "target_missing": "备份文件缺失",
+    "target_modified": "备份文件已改动", "conflict": "备份文件已改动", "cancelled": "已暂停，等待继续",
+}
+COLUMN_QUALITY_TEXT = {
+    "original": "消息原件", "complete-compressed": "完整压缩图片",
+    "complete_compressed": "完整压缩图片", "preview": "缩略图",
+}
+
+
+def _column_contains(column, value, identity, needle):
+    """Search exactly the text shown in a ledger cell, before SQL pagination."""
+    if column in ("account", "conversation", "sender", "recipient"):
+        text = value or (str(identity) + "（名称未知）" if identity else "未知")
+    elif column == "timestamp":
+        try:
+            text = datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S") if value is not None else "时间未知"
+        except (ValueError, OverflowError, OSError, TypeError):
+            text = "时间未知"
+    elif column == "original_name":
+        text = value or "原名未提供"
+    elif column == "direction":
+        text = {"sent": "发送", "received": "接收"}.get(value, "方向未知")
+    elif column == "kind":
+        text = {"file": "文件", "photo": "照片"}.get(value, "类别未知")
+    elif column == "quality":
+        text = COLUMN_QUALITY_TEXT.get(value, "未取得完整副本")
+    elif column == "status":
+        text = COLUMN_STATUS_TEXT.get(value, "状态未知")
+    else:
+        return False
+    return needle in str(text).casefold()
+
 
 class BackupError(Exception):
     def __init__(self, code):
@@ -131,6 +181,7 @@ def _connect(path, readonly=False):
     else:
         connection = sqlite3.connect(str(path), timeout=10)
     connection.row_factory = sqlite3.Row
+    connection.create_function("wm_column_contains", 4, _column_contains)
     connection.execute("PRAGMA foreign_keys=ON")
     connection.execute("PRAGMA busy_timeout=10000")
     if readonly:
@@ -382,6 +433,8 @@ class ManifestStore:
 
 def _where(filters):
     filters = filters or {}
+    if not isinstance(filters, dict):
+        raise BackupError("INVALID_FILTER")
     conditions, parameters = [], []
     for name in ("account_id", "event_id", "conversation_id", "direction", "kind", "status"):
         if filters.get(name):
@@ -391,6 +444,18 @@ def _where(filters):
         if filters.get(name) is not None:
             conditions.append("timestamp" + operator + "?")
             parameters.append(int(filters[name]))
+    columns = filters.get("columns")
+    if columns is not None:
+        if not isinstance(columns, dict):
+            raise BackupError("INVALID_FILTER")
+        for column, value in columns.items():
+            if column not in COLUMN_FILTER_FIELDS or not isinstance(value, str):
+                raise BackupError("INVALID_FILTER")
+            needle = value.strip().casefold()
+            if needle:
+                field, identity = COLUMN_FILTER_FIELDS[column]
+                conditions.append("wm_column_contains(?," + field + "," + identity + ",?)")
+                parameters.extend((column, needle))
     return ((" WHERE " + " AND ".join(conditions)) if conditions else ""), tuple(parameters)
 
 

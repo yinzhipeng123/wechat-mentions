@@ -107,6 +107,19 @@ class OfflineWorkerTests(unittest.TestCase):
         self.assertEqual(result["summary"], dict(checked=1, available=1, missing=0, modified=0))
         self.assertEqual(self.store.get(self.second)["status"], "discovered")
 
+    def test_column_filters_apply_to_query_export_and_verify(self):
+        self.copy_fixture()
+        filters = {"columns": {"kind": "文件", "status": "已备份", "original_name": ".TXT"}}
+        query = backup_worker.offline(self.request("backup_query", filters=filters, page=99, pageSize=1))
+        self.assertEqual(query["page"]["total"], 1)
+        self.assertEqual(query["page"]["page"], 1)
+        self.assertEqual(query["page"]["records"][0]["event_id"], self.first)
+        export = backup_worker.offline(self.request("backup_export", filters=filters))
+        self.assertEqual(export["exportedCount"], 1)
+        result = backup_worker.offline(self.request("backup_verify", filters=filters))
+        self.assertEqual(result["summary"], dict(checked=1, available=1, missing=0, modified=0))
+        self.assertEqual(self.store.get(self.second)["status"], "discovered")
+
     def test_cancellation_and_invalid_filter(self):
         for action in ("backup_export", "backup_verify", "backup_catalog"):
             with self.subTest(action=action), self.assertRaises(BackupError) as caught:

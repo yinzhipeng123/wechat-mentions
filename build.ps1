@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compilerPath)) { throw '需要 Windows x64 和 .NET Framework 4.8 编译器。' }
-$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.4.0'
+$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.4.2'
 $testDir = Join-Path $projectRoot 'build'
 New-Item -ItemType Directory -Path $releaseDir, $testDir -Force | Out-Null
 & (Join-Path $projectRoot 'scripts\prepare_ffmpeg.ps1')
@@ -31,15 +31,19 @@ $common = @('/nologo','/optimize+','/warn:4','/warnaserror+','/platform:x64','/c
 & $compilerPath @common '/target:winexe' "/out:$exePath" "/win32icon:$iconPath" "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" @sourcePaths
 if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
 if (-not $SkipTests) {
-    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle')) {
+    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle','BackupLayout','BackupColumnFilter')) {
         $testExe = Join-Path $testDir ('WechatMentions.' + $suite + '.Tests.exe')
-        & $compilerPath @common '/target:exe' ('/main:WechatMentions.' + $suite + 'Tests') "/out:$testExe" @sourcePaths (Join-Path $projectRoot ('tests\' + $suite + 'Tests.cs'))
+        $testArguments = @()
+        if ($suite -in @('BackupLayout','BackupColumnFilter')) { $testArguments += "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" }
+        & $compilerPath @common @testArguments '/target:exe' ('/main:WechatMentions.' + $suite + 'Tests') "/out:$testExe" @sourcePaths (Join-Path $projectRoot ('tests\' + $suite + 'Tests.cs'))
         if ($LASTEXITCODE -ne 0) { throw '测试编译失败。' }
         & $testExe
         if ($LASTEXITCODE -ne 0) { throw '测试失败。' }
     }
 }
 $pythonPath = Join-Path $projectRoot '.venv\Scripts\python.exe'
+$readerDir = Join-Path $releaseDir 'reader'
+$cachedReaderDir = Join-Path $testDir 'worker-dist\WechatMentions.Reader'
 if (-not $SkipReader) {
     if (-not (Test-Path -LiteralPath $pythonPath)) { throw '请先按 README.md 创建 .venv 并安装 requirements-build.txt。' }
     if (-not $SkipTests) {
@@ -48,9 +52,16 @@ if (-not $SkipReader) {
     }
     & $pythonPath -m PyInstaller --noconfirm --clean --onedir --console --noupx --name 'WechatMentions.Reader' --distpath (Join-Path $testDir 'worker-dist') --workpath (Join-Path $testDir 'worker-build') --specpath $testDir (Join-Path $projectRoot 'scripts\history_worker.py')
     if ($LASTEXITCODE -ne 0) { throw '历史读取组件打包失败。' }
-    $readerDir = Join-Path $releaseDir 'reader'
     New-Item -ItemType Directory -Path $readerDir -Force | Out-Null
-    Copy-Item -Path (Join-Path $testDir 'worker-dist\WechatMentions.Reader\*') -Destination $readerDir -Recurse -Force
+    Copy-Item -Path (Join-Path $cachedReaderDir '*') -Destination $readerDir -Recurse -Force
+} elseif (-not ((Test-Path -LiteralPath (Join-Path $readerDir 'WechatMentions.Reader.exe') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $readerDir '_internal') -PathType Container))) {
+    if (-not ((Test-Path -LiteralPath (Join-Path $cachedReaderDir 'WechatMentions.Reader.exe') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $cachedReaderDir '_internal') -PathType Container))) {
+        throw '没有可复用的读取组件；请先不带 -SkipReader 执行完整构建。'
+    }
+    New-Item -ItemType Directory -Path $readerDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $cachedReaderDir '*') -Destination $readerDir -Recurse -Force
 }
 $ffmpegDir = Join-Path $releaseDir 'reader\ffmpeg'
 New-Item -ItemType Directory -Path $ffmpegDir -Force | Out-Null
@@ -70,7 +81,7 @@ foreach ($document in @('reply-status-adapter.md','attachment-adapter.md','backu
 }
 $releaseNotesDir = Join-Path $docsDir 'releases'
 New-Item -ItemType Directory -Path $releaseNotesDir -Force | Out-Null
-foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md')) {
+foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md','v0.4.1.md','v0.4.2.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\releases\' + $releaseNotes)) -Destination $releaseNotesDir -Force
 }
 foreach ($package in @('cryptography','zstandard','cffi','pycparser','pyinstaller')) {
@@ -94,7 +105,7 @@ $fileHashes = @(Get-ChildItem -LiteralPath $releaseDir -Recurse -File | Where-Ob
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.FullName.Substring($releaseDir.Length + 1).Replace('\','/')
 })
 [System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256.txt'), ($fileHashes -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.4.0-win-x64.zip'
+$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.4.2-win-x64.zip'
 Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText(($zipPath + '.sha256'), $zipHash + '  ' + [System.IO.Path]::GetFileName($zipPath) + "`r`n", [System.Text.Encoding]::ASCII)

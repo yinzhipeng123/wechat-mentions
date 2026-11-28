@@ -1,5 +1,6 @@
 """Synthetic-only manifest/path/CSV tests; no WeChat data or process access."""
 import csv
+from datetime import datetime
 import io
 import os
 from pathlib import Path
@@ -89,6 +90,98 @@ class StoreTests(unittest.TestCase):
         result = query_backups(self.root, page=2, page_size=1)
         self.assertEqual(result["total"], 2)
         self.assertEqual(result["records"][0]["account_id"], "synthetic_a")
+
+    def test_every_column_matches_displayed_text(self):
+        stamp = 1795737600
+        wanted = self.store.upsert_event(fixture(
+            account_name="目标账号 Alpha", conversation_name="目标会话 Beta", conversation_type="private",
+            sender_name="发送者 Gamma", recipient_name="接收者 Delta", direction="sent",
+            timestamp=stamp, original_name="报表_Quarterly.XLSX", kind="file"))
+        self.store.mark_status(wanted, "backed_up", quality="original")
+        other = self.store.upsert_event(fixture(
+            message="other", account_name="另一账号", conversation_name="另一会话", conversation_type="private",
+            sender_name="另一发送人", recipient_name="另一接收人", direction="received", timestamp=1,
+            original_name="图片.jpg", kind="photo"))
+        self.store.mark_status(other, "preview_only", quality="preview")
+        columns = {
+            "account": "alpha", "conversation": "beta", "sender": "GAMMA", "recipient": "delta",
+            "direction": "发送", "timestamp": datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S"),
+            "original_name": "quarterly.xlsx", "kind": "文件", "quality": "原件", "status": "已备份",
+        }
+        for column, needle in columns.items():
+            with self.subTest(column=column):
+                result = self.store.query({"columns": {column: needle}})
+                self.assertEqual(result["total"], 1)
+                self.assertEqual(result["records"][0]["event_id"], wanted)
+        self.assertEqual(self.store.query({"columns": columns})["total"], 1)
+        self.assertEqual(self.store.query({"columns": dict(columns, direction="接收")})["total"], 0)
+
+    def test_column_filter_fallback_labels_and_unicode_casefold(self):
+        identity = self.store.upsert_event(fixture(
+            account_name="", conversation_name="", conversation_type="private", sender_name="", sender_id="",
+            recipient_name="", recipient_id="Receiver_A", direction="unknown", timestamp=None, original_name=""))
+        for column, needle in {"account": "synthetic_a（名称未知）", "conversation": "group_1（名称未知）",
+                               "sender": "未知", "recipient": "receiver_a（名称未知）", "direction": "方向未知",
+                               "timestamp": "时间未知", "original_name": "原名未提供", "quality": "未取得完整副本"}.items():
+            with self.subTest(column=column):
+                self.assertEqual(self.store.query({"columns": {column: needle}})["records"][0]["event_id"], identity)
+        other = self.store.upsert_event(fixture(message="unicode", original_name="Straße_说明.txt"))
+        self.assertEqual(self.store.query({"columns": {"original_name": "STRASSE_说明"}})["records"][0]["event_id"], other)
+
+    def test_column_filters_precede_global_pagination_and_combine_with_existing_filters(self):
+        expected = []
+        for account in ("synthetic_a", "synthetic_b"):
+            with ManifestStore(self.root, account, "合成账号") as store:
+                for number in range(12):
+                    identity = store.upsert_event(fixture(
+                        account=account, message=str(number), timestamp=1000 + number,
+                        original_name="目标.xlsx" if number % 2 == 0 else "跳过.txt"))
+                    if number in (4, 6, 8):
+                        expected.append(identity)
+        filters = {"from_time": 1003, "to_time": 1009, "kind": "file", "direction": "received",
+                   "columns": {"original_name": "xlsx", "conversation": "群聊"}}
+        pages = [query_backups(self.root, filters=filters, page=page, page_size=2) for page in (1, 2, 3)]
+        self.assertTrue(all(result["total"] == 6 and result["pages"] == 3 for result in pages))
+        self.assertEqual({row["event_id"] for result in pages for row in result["records"]}, set(expected))
+        self.assertEqual([row["timestamp"] for result in pages for row in result["records"]], [1008, 1008, 1006, 1006, 1004, 1004])
+        self.assertEqual(query_backups(self.root, "synthetic_a", filters)["total"], 3)
+        last = query_backups(self.root, filters=filters, page=99, page_size=2)
+        self.assertEqual(last["page"], 3)
+        self.assertEqual(query_backups(self.root, filters={"columns": {"original_name": "does not exist"}})["total"], 0)
+
+    def test_column_filters_treat_wildcards_quotes_as_literal_and_empty_as_clear(self):
+        wanted = self.store.upsert_event(fixture(original_name="100%_O'Reilly.txt"))
+        self.store.upsert_event(fixture(message="other", original_name="100xxOReilly.txt"))
+        for needle in ("%", "_", "O'Reilly", "100%_"):
+            with self.subTest(needle=needle):
+                records = self.store.query({"columns": {"original_name": needle}})["records"]
+                self.assertEqual([row["event_id"] for row in records], [wanted])
+        self.assertEqual(self.store.query({"columns": {"original_name": "' OR 1=1 --"}})["total"], 0)
+        self.assertEqual(self.store.query({"columns": {"original_name": "  \t", "sender": ""}})["total"], 2)
+        self.assertEqual(self.store.query({"columns": {}})["total"], 2)
+        self.assertEqual(self.store.query({"columns": {"original_name": "  O'Reilly  "}})["total"], 1)
+
+    def test_column_filter_contract_rejects_unknown_columns_and_non_text(self):
+        self.store.upsert_event(fixture())
+        for columns in ("filename", [], {"not_a_column": "a"}, {"original_name": ["a"]},
+                        {"original_name) OR 1=1 --": "a"}):
+            with self.subTest(columns=columns), self.assertRaises(BackupError) as caught:
+                self.store.query({"columns": columns})
+            self.assertEqual(caught.exception.code, "INVALID_FILTER")
+
+    def test_column_filtered_export_matches_all_pages_and_keeps_schema(self):
+        self.store.upsert_event(fixture(original_name="匹配_1.xlsx"))
+        self.store.upsert_event(fixture(message="excluded", original_name="无关.txt"))
+        with ManifestStore(self.root, "synthetic_b", "合成B") as second:
+            second.upsert_event(fixture(account="synthetic_b", original_name="匹配_2.XLSX"))
+        filters = {"columns": {"original_name": ".xlsx", "direction": "接收"}}
+        result = query_backups(self.root, filters=filters, page_size=1)
+        target = self.root / "exports" / "columns.csv"
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(export_backups(self.root, target, filters=filters), 2)
+        rows = list(csv.reader(io.StringIO(target.read_text(encoding="utf-8-sig"))))
+        self.assertEqual({row[13] for row in rows[1:]}, {"匹配_1.xlsx", "匹配_2.XLSX"})
+        self.assertEqual(self.store.connection.execute("PRAGMA user_version").fetchone()[0], 1)
 
     def test_unknown_timestamp_and_long_windows_filename(self):
         item = fixture(timestamp=None, original_name="CON." + "很长" * 90 + ".txt")
