@@ -1,6 +1,7 @@
 """Worker guard tests using synthetic identities and no process/database reads."""
 import sys
 import io
+import hashlib
 import json
 import os
 import sqlite3
@@ -235,7 +236,7 @@ class SelectedAccountTests(unittest.TestCase):
             def snapshot(source, key, destination, **kwargs):
                 opened_sources.append(source)
                 destination.write_bytes(b"synthetic snapshot")
-                return {}
+                return {"source_epoch": hashlib.sha256(salt).hexdigest()}
             def read(paths, selected, contacts, **kwargs):
                 self.assertEqual(selected, account_id)
                 return {"accountId": selected, "records": [], "failures": [], "complete": True}
@@ -286,7 +287,7 @@ class SelectedAccountTests(unittest.TestCase):
     def test_source_change_before_result_aborts_and_cleans_snapshot(self):
         def snapshot(source, key, destination, **kwargs):
             destination.write_bytes(b"synthetic snapshot")
-            return {}
+            return {"source_epoch": hashlib.sha256(b"a" * 16).hexdigest()}
         def read(paths, selected, contacts, **kwargs):
             (self.first / "db_storage/message/message_0.db").write_bytes(b"c" * 16 + bytes(4080))
             return {"accountId": selected, "records": [], "failures": [], "complete": True}

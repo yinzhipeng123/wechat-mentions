@@ -116,6 +116,25 @@ class SnapshotTests(unittest.TestCase):
         self.assert_error("PAGE_AUTHENTICATION_FAILED", key=b"wrong".ljust(32, b"!"))
         self.assertEqual(self.output.read_bytes(), b"preserve old snapshot")
 
+    def test_epoch_is_authenticated_salt_and_stable_across_appended_wal(self):
+        before = snapshot.snapshot_database(self.source, PASSWORD, self.output)
+        self.assertEqual(before["source_epoch"], hashlib.sha256(SALT).hexdigest())
+        page = encrypt_fixture(empty_database(17), self.keys)
+        Path(str(self.source) + "-wal").write_bytes(wal_fixture([(1, 1, page)]))
+        after = snapshot.snapshot_database(self.source, PASSWORD, self.output)
+        self.assertEqual(before["source_epoch"], after["source_epoch"])
+        self.assertEqual(self.read_version(), 17)
+
+    def test_recreated_database_with_new_authenticated_salt_changes_epoch(self):
+        before = snapshot.snapshot_database(self.source, PASSWORD, self.output)
+        other_salt = bytes(reversed(range(16)))
+        with patch(__name__ + ".SALT", other_salt):
+            keys = fixture_keys()
+            self.source.write_bytes(encrypt_fixture(empty_database(), keys))
+        after = snapshot.snapshot_database(self.source, PASSWORD, self.output)
+        self.assertNotEqual(before["source_epoch"], after["source_epoch"])
+        self.assertEqual(after["source_epoch"], hashlib.sha256(other_salt).hexdigest())
+
     def test_tampered_ciphertext_fails(self):
         data = bytearray(self.source.read_bytes())
         data[100] ^= 1

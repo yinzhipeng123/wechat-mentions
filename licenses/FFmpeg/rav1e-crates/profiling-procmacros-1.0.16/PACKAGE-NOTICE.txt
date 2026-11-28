@@ -1,0 +1,21 @@
+Supplemental package attribution (not an upstream LICENSE file).
+
+{
+  "package": "profiling-procmacros-1.0.16",
+  "license": "MIT OR Apache-2.0",
+  "authors": [
+    "Philip Degarmo <aclysma@gmail.com>"
+  ],
+  "repository": "https://github.com/aclysma/profiling",
+  "upstream_vcs": {
+    "git": {
+      "sha1": "0ba524064aae5b4972e6be3424a2acb316f93ba3"
+    },
+    "path_in_vcs": "profiling-procmacros"
+  }
+}
+
+The original package declares the license expression above. Its source archive
+is preserved separately with the Cargo.lock checksum. Where the original archive
+does not contain a separate license file, the declaration and any source header
+are preserved here; standard permission text is under ../LICENSE-TEXTS/.

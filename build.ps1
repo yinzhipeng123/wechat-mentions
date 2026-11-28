@@ -3,9 +3,10 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compilerPath)) { throw '需要 Windows x64 和 .NET Framework 4.8 编译器。' }
-$releaseDir = Join-Path $projectRoot 'dist\WechatMentions'
+$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.4.0'
 $testDir = Join-Path $projectRoot 'build'
 New-Item -ItemType Directory -Path $releaseDir, $testDir -Force | Out-Null
+& (Join-Path $projectRoot 'scripts\prepare_ffmpeg.ps1')
 
 # Create our own icon locally; no downloaded assets or network dependencies.
 Add-Type -AssemblyName System.Drawing
@@ -30,11 +31,13 @@ $common = @('/nologo','/optimize+','/warn:4','/warnaserror+','/platform:x64','/c
 & $compilerPath @common '/target:winexe' "/out:$exePath" "/win32icon:$iconPath" "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" @sourcePaths
 if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
 if (-not $SkipTests) {
-    $testExe = Join-Path $testDir 'WechatMentions.Tests.exe'
-    & $compilerPath @common '/target:exe' '/main:WechatMentions.CoreTests' "/out:$testExe" @sourcePaths (Join-Path $projectRoot 'tests\CoreTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw '测试编译失败。' }
-    & $testExe
-    if ($LASTEXITCODE -ne 0) { throw '测试失败。' }
+    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle')) {
+        $testExe = Join-Path $testDir ('WechatMentions.' + $suite + '.Tests.exe')
+        & $compilerPath @common '/target:exe' ('/main:WechatMentions.' + $suite + 'Tests') "/out:$testExe" @sourcePaths (Join-Path $projectRoot ('tests\' + $suite + 'Tests.cs'))
+        if ($LASTEXITCODE -ne 0) { throw '测试编译失败。' }
+        & $testExe
+        if ($LASTEXITCODE -ne 0) { throw '测试失败。' }
+    }
 }
 $pythonPath = Join-Path $projectRoot '.venv\Scripts\python.exe'
 if (-not $SkipReader) {
@@ -49,10 +52,27 @@ if (-not $SkipReader) {
     New-Item -ItemType Directory -Path $readerDir -Force | Out-Null
     Copy-Item -Path (Join-Path $testDir 'worker-dist\WechatMentions.Reader\*') -Destination $readerDir -Recurse -Force
 }
+$ffmpegDir = Join-Path $releaseDir 'reader\ffmpeg'
+New-Item -ItemType Directory -Path $ffmpegDir -Force | Out-Null
+$ffmpegManifest = Get-Content -LiteralPath (Join-Path $projectRoot 'licenses\FFmpeg\RUNTIME-MANIFEST.json') -Raw | ConvertFrom-Json
+foreach ($runtimeFile in $ffmpegManifest.files) {
+    Copy-Item -LiteralPath (Join-Path (Join-Path $testDir 'ffmpeg-runtime') $runtimeFile.name) -Destination (Join-Path $ffmpegDir $runtimeFile.name) -Force
+}
 Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $releaseDir '使用说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\app.config') -Destination ($exePath + '.config') -Force
 $licenseDir = Join-Path $releaseDir 'licenses'
 New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\FFmpeg') -Destination $licenseDir -Recurse -Force
+$docsDir = Join-Path $releaseDir 'docs'
+New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
+foreach ($document in @('reply-status-adapter.md','attachment-adapter.md','backup-storage.md','ffmpeg-dependency.md')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\' + $document)) -Destination $docsDir -Force
+}
+$releaseNotesDir = Join-Path $docsDir 'releases'
+New-Item -ItemType Directory -Path $releaseNotesDir -Force | Out-Null
+foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\releases\' + $releaseNotes)) -Destination $releaseNotesDir -Force
+}
 foreach ($package in @('cryptography','zstandard','cffi','pycparser','pyinstaller')) {
     $packageInfo = Get-ChildItem -LiteralPath (Join-Path $projectRoot '.venv\Lib\site-packages') -Directory -Filter "$package-*.dist-info" | Select-Object -First 1
     if ($packageInfo) {
@@ -63,14 +83,21 @@ foreach ($package in @('cryptography','zstandard','cffi','pycparser','pyinstalle
         }
     }
 }
-if (Test-Path -LiteralPath 'C:\Program Files\Python310\LICENSE.txt') {
-    Copy-Item -LiteralPath 'C:\Program Files\Python310\LICENSE.txt' -Destination (Join-Path $licenseDir 'Python-LICENSE.txt') -Force
-}
+if (-not (Test-Path -LiteralPath $pythonPath)) { throw '需要构建用 Python，以定位其许可文件。' }
+$pythonBase = & $pythonPath -c 'import sys; print(sys.base_prefix)'
+if ($LASTEXITCODE -ne 0 -or -not $pythonBase) { throw '无法确定构建用 Python 的安装目录。' }
+$pythonLicense = Join-Path ([string]$pythonBase).Trim() 'LICENSE.txt'
+if (-not (Test-Path -LiteralPath $pythonLicense)) { throw '构建用 Python 缺少 LICENSE.txt，停止生成不完整的便携包。' }
+Copy-Item -LiteralPath $pythonLicense -Destination (Join-Path $licenseDir 'Python-LICENSE.txt') -Force
 $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
-$readerHash = (Get-FileHash -LiteralPath (Join-Path $releaseDir 'reader\WechatMentions.Reader.exe') -Algorithm SHA256).Hash
-[System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256.txt'), "$hash  WechatMentions.exe`r`n$readerHash  reader\WechatMentions.Reader.exe`r`n", [System.Text.Encoding]::ASCII)
-$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.3.0-win-x64.zip'
+$fileHashes = @(Get-ChildItem -LiteralPath $releaseDir -Recurse -File | Where-Object { $_.FullName -ne (Join-Path $releaseDir 'SHA256.txt') } | Sort-Object FullName | ForEach-Object {
+    (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.FullName.Substring($releaseDir.Length + 1).Replace('\','/')
+})
+[System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256.txt'), ($fileHashes -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.4.0-win-x64.zip'
 Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -Force
+$zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText(($zipPath + '.sha256'), $zipHash + '  ' + [System.IO.Path]::GetFileName($zipPath) + "`r`n", [System.Text.Encoding]::ASCII)
 Write-Output "编译完成：$exePath"
 Write-Output "试用包：$zipPath"
 Write-Output "SHA256：$hash"

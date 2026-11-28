@@ -1,0 +1,8 @@
+Supplemental package attribution from the original package declaration.
+{
+  "package": "wasip1-1.0.0",
+  "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+  "authors": null,
+  "repository": "https://github.com/bytecodealliance/wasi"
+}
+Standard license text is in the rav1e-support/crate-notices/LICENSE-TEXTS directory.

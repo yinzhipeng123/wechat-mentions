@@ -1,0 +1,16 @@
+Supplemental package attribution (not an upstream LICENSE file).
+
+{
+  "package": "difflib-0.4.0",
+  "license": "MIT",
+  "authors": [
+    "Dima Kudosh <dimakudosh@gmail.com>"
+  ],
+  "repository": "https://github.com/DimaKudosh/difflib",
+  "upstream_vcs": null
+}
+
+The original package declares the license expression above. Its source archive
+is preserved separately with the Cargo.lock checksum. Where the original archive
+does not contain a separate license file, the declaration and any source header
+are preserved here; standard permission text is under ../LICENSE-TEXTS/.

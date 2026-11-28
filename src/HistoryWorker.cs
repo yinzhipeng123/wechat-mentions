@@ -42,12 +42,17 @@ namespace WechatMentions
         private readonly object sync = new object();
         private Process child;
         private bool cancelled;
+        private readonly CancellationTokenSource waitingCancellation = new CancellationTokenSource();
         private readonly AccountOption account;
+        private readonly Func<ReaderSource> sourceFactory;
+        private readonly Func<ProcessStartInfo> startFactory;
         private ReaderSource source;
         public ReaderSource Source { get { return Volatile.Read(ref source); } }
 
         public HistoryWorker() { }
         public HistoryWorker(AccountOption selectedAccount) { account = selectedAccount; }
+        internal HistoryWorker(Func<ReaderSource> sourceProvider, Func<ProcessStartInfo> startProvider)
+        { sourceFactory = sourceProvider; startFactory = startProvider; }
 
         public static ReaderSource Detect(bool requireProcess = true)
         {
@@ -148,7 +153,7 @@ namespace WechatMentions
             });
         }
 
-        private static ProcessStartInfo StartInfo()
+        internal static ProcessStartInfo StartInfo()
         {
             string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reader", "WechatMentions.Reader.exe");
             if (!File.Exists(executable)) throw new ReaderException("HELPER_MISSING");
@@ -190,12 +195,17 @@ namespace WechatMentions
             catch (System.ComponentModel.Win32Exception) { return false; }
         }
 
-        public Task<HistoryResult> ReadAsync(Action<SourceStatus> progress)
+        public async Task<HistoryResult> ReadAsync(Action<SourceStatus> progress)
         {
-            return Task.Run(() => Read(progress));
+            try
+            {
+                using (await ReaderCoordinator.Shared.EnterAsync(true, waitingCancellation.Token))
+                    return await Task.Run(() => Read(progress));
+            }
+            catch (OperationCanceledException) { throw new ReaderException("CANCELLED"); }
         }
 
-        private HistoryResult Read(Action<SourceStatus> progress)
+        internal static ReaderSource PrepareSource(AccountOption account)
         {
             ReaderSource detected = Detect();
             if (account != null)
@@ -214,29 +224,44 @@ namespace WechatMentions
                 }
             }
             if (detected.IdentityStamp == null) throw new ReaderException("ACCOUNT_UNKNOWN");
+            return detected;
+        }
+
+        internal static void RememberSource(ReaderSource detected, int pid, string accountId)
+        {
+            ReaderProcess matched = detected.Processes.FirstOrDefault(p => p.pid == pid);
+            if (matched == null || !IsSameProcess(matched)) throw new ReaderException("ACCOUNT_CHANGED");
+            lock (bindingsLock) verifiedProcesses[matched.pid] = Tuple.Create(matched.Started, accountId);
+        }
+
+        private HistoryResult Read(Action<SourceStatus> progress)
+        {
+            ReaderSource detected = sourceFactory == null ? PrepareSource(account) : sourceFactory();
             // The UI timer must only observe a fully bound source, never mixed global/account stamps.
             Volatile.Write(ref source, detected);
             JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 64 };
-            ProcessStartInfo start = StartInfo();
+            ProcessStartInfo start = startFactory == null ? StartInfo() : startFactory();
             HistoryResult result = null;
             string error = null;
             using (Process process = new Process { StartInfo = start })
             {
-                lock (sync)
-                {
-                    if (cancelled) throw new ReaderException("CANCELLED");
-                    child = process;
-                    process.Start();
-                    // Drain stderr so a native dependency cannot block; never retain it.
-                    process.ErrorDataReceived += delegate { };
-                    process.BeginErrorReadLine();
-                    var request = new Dictionary<string, object> { { "root", Source.Root }, { "version", Source.Version }, { "processes", Source.Processes } };
-                    if (account != null) request["accountId"] = account.Id;
-                    process.StandardInput.WriteLine(json.Serialize(request));
-                    process.StandardInput.Flush();
-                }
+                bool started = false;
                 try
                 {
+                    lock (sync)
+                    {
+                        if (cancelled) throw new ReaderException("CANCELLED");
+                        child = process;
+                        process.Start();
+                        started = true;
+                        // Drain stderr so a native dependency cannot block; never retain it.
+                        process.ErrorDataReceived += delegate { };
+                        process.BeginErrorReadLine();
+                        var request = new Dictionary<string, object> { { "root", Source.Root }, { "version", Source.Version }, { "processes", Source.Processes } };
+                        if (account != null) request["accountId"] = account.Id;
+                        process.StandardInput.WriteLine(json.Serialize(request));
+                        process.StandardInput.Flush();
+                    }
                     string line;
                     while ((line = process.StandardOutput.ReadLine()) != null)
                     {
@@ -253,9 +278,7 @@ namespace WechatMentions
                     if (error != null) throw new ReaderException(error);
                     if (process.ExitCode != 0 || result == null) throw new ReaderException("READ_FAILED");
                     if (account != null && result.AccountId != account.Id) throw new ReaderException("ACCOUNT_CHANGED");
-                    ReaderProcess matched = Source.Processes.FirstOrDefault(p => p.pid == result.SourcePid);
-                    if (matched == null || !IsSameProcess(matched)) throw new ReaderException("ACCOUNT_CHANGED");
-                    lock (bindingsLock) verifiedProcesses[matched.pid] = Tuple.Create(matched.Started, result.AccountId);
+                    RememberSource(Source, result.SourcePid, result.AccountId);
                     return result;
                 }
                 finally
@@ -263,15 +286,51 @@ namespace WechatMentions
                     lock (sync)
                     {
                         child = null;
-                        // EOF tells the helper to cancel, allowing its finally blocks to clean snapshots.
-                        try { process.StandardInput.Close(); } catch (IOException) { }
+                        if (started) CloseWorkerInput(process);
                     }
+                    // Keep the coordinator lease until even an invalid/partial
+                    // protocol stream has cooperatively cleaned up and exited.
+                    if (started) WaitForWorkerCleanup(process);
                 }
             }
         }
 
+        internal static void CloseWorkerInput(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.StandardInput.WriteLine("cancel");
+                    process.StandardInput.Flush();
+                }
+            }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
+            // EOF is an independent cancellation path if the command write failed.
+            try { process.StandardInput.Close(); }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        internal static void WaitForWorkerCleanup(Process process)
+        {
+            try
+            {
+                // A helper may already be writing when parsing fails. Drain into a
+                // fixed buffer, retaining no records, so its pipe cannot block exit.
+                char[] discard = new char[4096];
+                while (process.StandardOutput.Read(discard, 0, discard.Length) > 0) { }
+                Array.Clear(discard, 0, discard.Length);
+            }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
+            finally { process.WaitForExit(); }
+        }
+
         public void Cancel()
         {
+            waitingCancellation.Cancel();
             lock (sync)
             {
                 cancelled = true;
@@ -298,7 +357,9 @@ namespace WechatMentions
             if (String.IsNullOrEmpty(data.accountId) || data.counts == null || data.records == null) throw new ReaderException("INVALID_RESULT");
             List<HistoryRecord> records = data.records.Select(record => new HistoryRecord {
                 Id = record.id, GroupId = record.groupId, GroupName = record.groupName, SenderId = record.senderId,
-                SenderName = record.senderName, Timestamp = record.timestamp, Body = record.body, MentionType = record.mentionType
+                SenderName = record.senderName, Timestamp = record.timestamp, Body = record.body, MentionType = record.mentionType,
+                IdentityType = record.identityType, IdentityScope = record.identityScope, IdentityFingerprint = record.identityFingerprint,
+                ReplyTime = record.replyTime, ReplyEvidence = record.replyEvidence
             }).ToList();
             string span = "消息时间范围未知";
             if (data.spanMin.HasValue && data.spanMax.HasValue)
@@ -310,6 +371,10 @@ namespace WechatMentions
                 Records = records, AccountId = data.accountId, AccountName = data.accountName, Complete = complete, SourcePid = data.sourcePid,
                 DirectCount = data.counts.direct, AllCount = data.counts.all, UnknownCount = data.counts.unknown,
                 ScannedCount = data.counts.scanned, LastSuccess = data.readAt,
+                ReplyCoverage = data.replyCoverage == null ? "回复证据覆盖未确认。" :
+                    (data.replyCoverage.complete ? "已核对可读分库中的本人发言。" : "部分发言来源未确认，未见群内回复不等于没有回复。") +
+                    " 来源 " + data.replyCoverage.shardsRead + "/" + data.replyCoverage.shardsTotal + " 个分库。" +
+                    (data.replyCoverage.unverifiedSelf > 0 ? " 有 " + data.replyCoverage.unverifiedSelf + " 条本人消息的发送状态或类型未确认。" : ""),
                 Coverage = "本机 " + data.filesRead + "/" + data.filesTotal + " 个分库 · 扫描 " + data.counts.groupsScanned + " 个群\n" + span + "（不保证连续）",
                 Summary = "已确认直接 @我 " + data.counts.direct.ToString("N0") + " 条，@所有人 " + data.counts.all.ToString("N0") +
                     " 条。扫描 " + data.counts.scanned.ToString("N0") + " 条群消息。" +
@@ -367,6 +432,7 @@ namespace WechatMentions
             public List<object> groups { get; set; }
             public List<object> failures { get; set; }
             public WorkerCounts counts { get; set; }
+            public WorkerReplyCoverage replyCoverage { get; set; }
             public long? spanMin { get; set; }
             public long? spanMax { get; set; }
             public bool complete { get; set; }
@@ -383,6 +449,16 @@ namespace WechatMentions
             public int unknown { get; set; }
             public int groupsScanned { get; set; }
         }
+        private sealed class WorkerReplyCoverage
+        {
+            public int shardsRead { get; set; }
+            public int shardsTotal { get; set; }
+            public int unknownSender { get; set; }
+            public int unverifiedSelf { get; set; }
+            public int conflicts { get; set; }
+            public bool limitReached { get; set; }
+            public bool complete { get; set; }
+        }
         private sealed class WorkerRecord
         {
             public string id { get; set; }
@@ -393,6 +469,11 @@ namespace WechatMentions
             public string body { get; set; }
             public string mentionType { get; set; }
             public long timestamp { get; set; }
+            public string identityType { get; set; }
+            public string identityScope { get; set; }
+            public string identityFingerprint { get; set; }
+            public long? replyTime { get; set; }
+            public string replyEvidence { get; set; }
         }
     }
 }

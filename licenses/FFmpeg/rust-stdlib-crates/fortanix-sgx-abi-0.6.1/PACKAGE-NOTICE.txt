@@ -1,0 +1,10 @@
+Supplemental package attribution from the original package declaration.
+{
+  "package": "fortanix-sgx-abi-0.6.1",
+  "license": "MPL-2.0",
+  "authors": [
+    "Fortanix, Inc."
+  ],
+  "repository": "https://github.com/fortanix/rust-sgx"
+}
+Standard license text is in the rav1e-support/crate-notices/LICENSE-TEXTS directory.

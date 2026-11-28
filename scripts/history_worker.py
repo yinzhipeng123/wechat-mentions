@@ -207,6 +207,23 @@ def main():
     parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
     config = json.loads(sys.stdin.readline())
+    if str(config.get("action", "")).startswith("backup_") and config["action"] != "backup_scan":
+        from backup_worker import offline
+        from backup_store import BackupError
+        cancellation = threading.Event()
+        def offline_commands():
+            for line in sys.stdin:
+                if line.strip() == "cancel":
+                    cancellation.set()
+                    return
+            cancellation.set()
+        threading.Thread(target=offline_commands, daemon=True).start()
+        try:
+            emit(offline(config, cancellation.is_set))
+            return 0
+        except BackupError as error:
+            emit({"type": "error", "code": error.code})
+            return 2
     root = Path(config["root"]).resolve(strict=True)
     if config.get("action") == "accounts":
         accounts = discover_accounts(root)
@@ -283,9 +300,35 @@ def main():
         emit({"type": "error", "code": "KEY_NOT_AVAILABLE"})
         return 2
     cancelled.require_active(force=True)
+    source_signature_before = None
+    if config.get("action") == "backup_scan":
+        from backup_worker import source_signature, should_rescan
+        from backup_store import ManifestStore, list_accounts
+        from backup_engine import BackupEngine
+        source_signature_before = source_signature(storage, sources)
+        existing = any(item["account_id"] == identity for item in list_accounts(config["backupRoot"]))
+        if existing:
+            with ManifestStore(config["backupRoot"], identity, source_roots=(root,), require_existing=True) as store:
+                BackupEngine(store, cancel=cancelled).recover()
+                if not should_rescan(store, source_signature_before, force_full=config.get("forceFullScan", False)):
+                    # We still authenticated this account/process above. The hint
+                    # only skips unchanged metadata between full reconciliations.
+                    cancelled.require_active(force=True)
+                    store.set_metadata("last_checked", int(time.time()))
+                    counts = dict(store.connection.execute("SELECT status,COUNT(*) FROM events GROUP BY status"))
+                    backed = counts.get("backed_up", 0)
+                    failed = sum(counts.get(state, 0) for state in ("failed", "target_modified", "target_missing"))
+                    emit({"type": "backup_scan", "summary": {"accountId": identity, "sourcePid": source_pid,
+                          "scanned": 0, "backedUp": backed, "failed": failed,
+                          "pending": sum(counts.values()) - backed - failed,
+                          "filesRead": 0, "filesTotal": len(sources), "usedCache": True,
+                          "sourceComplete": True,
+                          "readAt": time.strftime("%Y-%m-%d %H:%M:%S")}})
+                    return 0
     failures = []
     snapshots = []
     metadata = []
+    shard_epochs = {}
     # Private per-user temporary storage, removed on success, failure or cancel.
     temp_parent = Path(os.environ["LOCALAPPDATA"]) / "WechatMentions" / "work"
     temp_parent.mkdir(parents=True, exist_ok=True)
@@ -299,6 +342,7 @@ def main():
                 information = snapshot_database(source, key, destination, cancel=cancelled)
                 snapshots.append(destination)
                 metadata.append(information)
+                shard_epochs[source.name] = information["source_epoch"]
             except SnapshotError as error:
                 _propagate_cancellation(error, cancelled)
                 failures.append({"code": error.code, "shard": source.name})
@@ -319,12 +363,48 @@ def main():
                 _propagate_cancellation(error, cancelled)
                 contacts = None
                 failures.append({"code": error.code, "shard": "contact"})
-        result = _read_guarded(read_history, snapshots, identity, contacts, guard=cancelled, progress=progress)
+        if config.get("action") == "backup_scan":
+            from backup_worker import scan, source_signature
+            from backup_store import BackupError
+            extra = {}
+            for name, relative in (("resources", "message/message_resource.db"), ("hardlinks", "hardlink/hardlink.db")):
+                extra_source = storage / relative
+                extra[name] = None
+                try:
+                    if (not _plain_path(extra_source.parent) or not _plain_path(extra_source)
+                            or extra_source.parent.resolve(strict=True).parent != storage
+                            or extra_source.resolve(strict=True).parent != extra_source.parent):
+                        raise SnapshotError("INVALID_ACCOUNT_SOURCE")
+                    destination = temporary / (name + ".db")
+                    snapshot_database(extra_source, key, destination, cancel=cancelled)
+                    extra[name] = destination
+                except (SnapshotError, OSError) as error:
+                    _propagate_cancellation(error, cancelled)
+                    failures.append({"code": getattr(error, "code", "SOURCE_MISSING"), "shard": name})
+            config["snapshotComplete"] = (not failures and len(snapshots) == len(sources)
+                                           and source_signature_before == source_signature(storage, sources))
+            config["sourceSignature"] = source_signature_before
+            try:
+                summary = scan(config, snapshots, contacts, extra["resources"], extra["hardlinks"],
+                               shard_epochs, cancelled, progress)
+            except BackupError as error:
+                _propagate_cancellation(error, cancelled)
+                emit({"type": "error", "code": error.code})
+                return 2
+            cancelled.require_active(force=True)
+            summary.update(sourcePid=source_pid, filesRead=len(snapshots), filesTotal=len(sources))
+            emit({"type": "backup_scan", "summary": summary})
+            return 0
+        result = _read_guarded(read_history, snapshots, identity, contacts, guard=cancelled, progress=progress,
+                               shard_epochs=shard_epochs)
         cancelled.require_active(force=True)
         if result.get("accountId") != identity:
             raise WorkerCancelled("ACCOUNT_CHANGED")
         result["failures"].extend(failures)
         result["complete"] = bool(result["complete"] and not failures)
+        if "replyCoverage" in result:
+            result["replyCoverage"]["shardsTotal"] = len(sources)
+            result["replyCoverage"]["complete"] = bool(result["replyCoverage"]["complete"] and not failures)
         result["sourcePid"] = source_pid
         result["filesRead"] = len(snapshots)
         result["filesTotal"] = len(sources)
@@ -333,7 +413,7 @@ def main():
         result["accountName"] = account_display_name(contacts, identity, cancelled)
         if args.validate_only:
             # Re-read the same static snapshots to verify deterministic identity and dedup.
-            again = _read_guarded(read_history, snapshots, identity, contacts, guard=cancelled)
+            again = _read_guarded(read_history, snapshots, identity, contacts, guard=cancelled, shard_epochs=shard_epochs)
             stable = [r["id"] for r in result["records"]] == [r["id"] for r in again["records"]]
             schema = []
             connection = sqlite3.connect(snapshots[0].as_uri() + "?mode=ro&immutable=1", uri=True)

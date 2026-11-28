@@ -1,0 +1,342 @@
+[
+  {
+    "path": "crate-notices/addr2line-0.27.1/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/addr2line-0.27.1/LICENSE-MIT",
+    "bytes": 1069,
+    "sha256": "e99d88d232bf57d70f0fb87f6b496d44b6653f99f8a63d250a54c61ea4bcde40"
+  },
+  {
+    "path": "crate-notices/adler2-2.0.1/LICENSE-0BSD",
+    "bytes": 665,
+    "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+  },
+  {
+    "path": "crate-notices/adler2-2.0.1/LICENSE-APACHE",
+    "bytes": 10860,
+    "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+  },
+  {
+    "path": "crate-notices/adler2-2.0.1/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/cc-1.4.3/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/cc-1.4.3/LICENSE-MIT",
+    "bytes": 1057,
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  {
+    "path": "crate-notices/cfg-if-1.0.4/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/cfg-if-1.0.4/LICENSE-MIT",
+    "bytes": 1057,
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  {
+    "path": "crate-notices/dlmalloc-0.2.14/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/dlmalloc-0.2.14/LICENSE-MIT",
+    "bytes": 1057,
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  {
+    "path": "crate-notices/find-msvc-tools-0.1.11/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/find-msvc-tools-0.1.11/LICENSE-MIT",
+    "bytes": 1057,
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  {
+    "path": "crate-notices/foldhash-0.2.0/LICENSE",
+    "bytes": 856,
+    "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+  },
+  {
+    "path": "crate-notices/fortanix-sgx-abi-0.6.1/ORIGINAL-Cargo.toml",
+    "bytes": 1690,
+    "sha256": "e301ec4af1903e47fcc50ae43490ea5c9ea7575aa5270af16de54614877c9f3a"
+  },
+  {
+    "path": "crate-notices/fortanix-sgx-abi-0.6.1/PACKAGE-NOTICE.txt",
+    "bytes": 330,
+    "sha256": "3e7a470be46903de39425b92dad3590631621a6087e59679cb8a50724cd170a1"
+  },
+  {
+    "path": "crate-notices/getopts-0.2.24/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/getopts-0.2.24/LICENSE-MIT",
+    "bytes": 1071,
+    "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+  },
+  {
+    "path": "crate-notices/gimli-0.34.0/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/gimli-0.34.0/LICENSE-MIT",
+    "bytes": 1071,
+    "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+  },
+  {
+    "path": "crate-notices/hashbrown-0.17.1/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/hashbrown-0.17.1/LICENSE-MIT",
+    "bytes": 1060,
+    "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+  },
+  {
+    "path": "crate-notices/hermit-abi-0.5.3/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/hermit-abi-0.5.3/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/libc-0.2.189/LICENSE-APACHE",
+    "bytes": 9723,
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+  },
+  {
+    "path": "crate-notices/libc-0.2.189/LICENSE-MIT",
+    "bytes": 1066,
+    "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+  },
+  {
+    "path": "crate-notices/memchr-2.8.3/COPYING",
+    "bytes": 126,
+    "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+  },
+  {
+    "path": "crate-notices/memchr-2.8.3/LICENSE-MIT",
+    "bytes": 1081,
+    "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+  },
+  {
+    "path": "crate-notices/miniz_oxide-0.9.1/LICENSE",
+    "bytes": 1213,
+    "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+  },
+  {
+    "path": "crate-notices/miniz_oxide-0.9.1/LICENSE-APACHE.md",
+    "bytes": 10174,
+    "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+  },
+  {
+    "path": "crate-notices/miniz_oxide-0.9.1/LICENSE-MIT.md",
+    "bytes": 1212,
+    "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+  },
+  {
+    "path": "crate-notices/miniz_oxide-0.9.1/LICENSE-ZLIB.md",
+    "bytes": 984,
+    "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+  },
+  {
+    "path": "crate-notices/moto-rt-0.17.4/LICENSE-APACHE",
+    "bytes": 10851,
+    "sha256": "69fef7b0f322a65554156141f2bc6256ed0bb78cba7e49f0d8829d7ec4ee62cd"
+  },
+  {
+    "path": "crate-notices/moto-rt-0.17.4/LICENSE-MIT",
+    "bytes": 1075,
+    "sha256": "a7c936ff1ed8fa340172d42a98185afee078f818e907da69f3a8e336b1623b4b"
+  },
+  {
+    "path": "crate-notices/object-0.39.1/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/object-0.39.1/LICENSE-MIT",
+    "bytes": 1064,
+    "sha256": "0b74dfa0bcee5c420c6b7f67b4b2658f9ab8388c97b8e733975f2cecbdd668a6"
+  },
+  {
+    "path": "crate-notices/r-efi-5.3.0/AUTHORS",
+    "bytes": 3693,
+    "sha256": "ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7"
+  },
+  {
+    "path": "crate-notices/r-efi-alloc-2.1.0/AUTHORS",
+    "bytes": 3067,
+    "sha256": "fba3318d0c600380177edf7ba4778ff6588faa8d106c679ac5dfee620011239c"
+  },
+  {
+    "path": "crate-notices/rand-0.9.5/COPYRIGHT",
+    "bytes": 569,
+    "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
+  },
+  {
+    "path": "crate-notices/rand-0.9.5/LICENSE-APACHE",
+    "bytes": 9724,
+    "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
+  },
+  {
+    "path": "crate-notices/rand-0.9.5/LICENSE-MIT",
+    "bytes": 1117,
+    "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+  },
+  {
+    "path": "crate-notices/rand_core-0.9.5/COPYRIGHT",
+    "bytes": 569,
+    "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
+  },
+  {
+    "path": "crate-notices/rand_core-0.9.5/LICENSE-APACHE",
+    "bytes": 10282,
+    "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
+  },
+  {
+    "path": "crate-notices/rand_core-0.9.5/LICENSE-MIT",
+    "bytes": 1117,
+    "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+  },
+  {
+    "path": "crate-notices/rand_xorshift-0.4.0/COPYRIGHT",
+    "bytes": 569,
+    "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
+  },
+  {
+    "path": "crate-notices/rand_xorshift-0.4.0/LICENSE-APACHE",
+    "bytes": 9724,
+    "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
+  },
+  {
+    "path": "crate-notices/rand_xorshift-0.4.0/LICENSE-MIT",
+    "bytes": 1117,
+    "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+  },
+  {
+    "path": "crate-notices/rustc-demangle-0.1.28/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/rustc-demangle-0.1.28/LICENSE-MIT",
+    "bytes": 1057,
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  {
+    "path": "crate-notices/rustc-literal-escaper-0.0.8/LICENSE-APACHE",
+    "bytes": 9723,
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+  },
+  {
+    "path": "crate-notices/rustc-literal-escaper-0.0.8/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/shlex-2.0.1/LICENSE-APACHE",
+    "bytes": 566,
+    "sha256": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583"
+  },
+  {
+    "path": "crate-notices/shlex-2.0.1/LICENSE-MIT",
+    "bytes": 1092,
+    "sha256": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1"
+  },
+  {
+    "path": "crate-notices/unwinding-0.2.10/LICENSE-APACHE",
+    "bytes": 9723,
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+  },
+  {
+    "path": "crate-notices/unwinding-0.2.10/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/vex-sdk-0.27.1/ORIGINAL-Cargo.toml",
+    "bytes": 1307,
+    "sha256": "c872fe525dec105f3b067f25b26ebc43a3a58d5d105d55e4e9d4317165243b4b"
+  },
+  {
+    "path": "crate-notices/vex-sdk-0.27.1/PACKAGE-NOTICE.txt",
+    "bytes": 310,
+    "sha256": "767defde4b4731844a6c9f02500bd852cff09824da66075ba8d38d2783a0b352"
+  },
+  {
+    "path": "crate-notices/wasip1-1.0.0/ORIGINAL-Cargo.toml",
+    "bytes": 1299,
+    "sha256": "c3b6d1f335cb3dd52907dc1bfbc53599833027a3a2064304c9a2a2972cfccde1"
+  },
+  {
+    "path": "crate-notices/wasip1-1.0.0/PACKAGE-NOTICE.txt",
+    "bytes": 344,
+    "sha256": "e72fa7fbcc02262f6f2fdd7779defb95c63c8c6a455f2061d06633fbc34a211f"
+  },
+  {
+    "path": "crate-notices/wasip2-2.0.1+wasi-0.2.12/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/wasip2-2.0.1+wasi-0.2.12/LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "bytes": 12243,
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+  },
+  {
+    "path": "crate-notices/wasip2-2.0.1+wasi-0.2.12/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/wasip3-0.9.0+wasi-0.3.0/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/wasip3-0.9.0+wasi-0.3.0/LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "bytes": 12243,
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+  },
+  {
+    "path": "crate-notices/wasip3-0.9.0+wasi-0.3.0/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "path": "crate-notices/wit-bindgen-0.62.0/LICENSE-APACHE",
+    "bytes": 10847,
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+  },
+  {
+    "path": "crate-notices/wit-bindgen-0.62.0/LICENSE-Apache-2.0_WITH_LLVM-exception",
+    "bytes": 12243,
+    "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+  },
+  {
+    "path": "crate-notices/wit-bindgen-0.62.0/LICENSE-MIT",
+    "bytes": 1023,
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  }
+]

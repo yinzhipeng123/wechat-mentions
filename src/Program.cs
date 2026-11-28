@@ -8,11 +8,12 @@ using System.Reflection;
 using System.Runtime.Versioning;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -77,6 +78,12 @@ namespace WechatMentions
         private bool pendingRead;
         private int selectionGeneration;
         private bool userCancelled;
+        private readonly ReplyStateStore replyStates;
+        private readonly BackupForm backup;
+        private readonly BackupScheduler backupScheduler;
+        private BackupSettings backupSettings;
+        private readonly string backupSettingsPath;
+        private Task<HistoryResult> activeReadTask;
 
         public MentionsContext(EventWaitHandle signal)
         {
@@ -86,11 +93,22 @@ namespace WechatMentions
             settings = AppSettings.Load(settingsPath);
             appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             history = new HistoryForm();
+            replyStates = new ReplyStateStore(ReplyStateStore.DefaultPath);
+            backupSettingsPath = Path.Combine(AppSettings.DirectoryPath, "backup-settings.json");
+            backupSettings = BackupSettings.Load(backupSettingsPath);
+            backup = new BackupForm(backupSettings);
+            backupScheduler = new BackupScheduler(backupSettings);
+            backupScheduler.Changed += delegate { backup.ShowSchedule(backupScheduler.Statuses, backupScheduler.IsRunning, backupScheduler.NextCheck); };
+            backup.SettingsRequested += SaveBackupSettings;
+            backup.CheckRequested += delegate(string accountId) { backupScheduler.CheckNow(accountId); backupScheduler.Tick(refreshing || pendingRead || accountsLoading); };
+            backup.CancelBackupRequested += delegate { backupScheduler.CancelCurrentCycle(); };
             floating = new FloatingButtonForm();
             history.Icon = appIcon;
+            backup.Icon = appIcon;
             floating.Icon = appIcon;
             menu = new ContextMenuStrip();
             menu.Items.Add("打开 @我 面板", null, delegate { OpenPanel(); });
+            menu.Items.Add("文件与照片备份", null, delegate { OpenBackups(); });
             menu.Items.Add("重新检测本机账号", null, delegate { LoadAccounts(); });
             alwaysItem = new ToolStripMenuItem("始终显示悬浮按钮");
             alwaysItem.CheckOnClick = true;
@@ -118,6 +136,8 @@ namespace WechatMentions
             history.RefreshRequested += delegate { RefreshStatus(); };
             history.CancelRequested += delegate { CancelRead(); };
             history.AccountSelectionChanged += delegate { SelectAccount(); };
+            history.ReplyMarkRequested += HandleReplyMark;
+            history.BackupRequested += delegate { OpenBackups(); };
             tray = new NotifyIcon { Icon = appIcon, Text = "@我 · 历史提及汇总", ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += delegate { OpenPanel(); };
             // Ensure the hidden floating form has applied its DPI scale before positioning.
@@ -129,10 +149,13 @@ namespace WechatMentions
                 if (wake.WaitOne(0)) OpenPanel();
                 UpdateVisibility();
                 CheckIdentity();
+                backupScheduler.Tick(refreshing || pendingRead || accountsLoading);
             };
             timer.Start();
             OpenPanel();
             LoadAccounts();
+            if (replyStates.Error != null) tray.ShowBalloonTip(5000, "手动标记读取失败", replyStates.Error, ToolTipIcon.Warning);
+            if (!String.IsNullOrEmpty(backupSettings.LoadError)) tray.ShowBalloonTip(5000, "备份配置读取失败，已暂停", backupSettings.LoadError, ToolTipIcon.Warning);
         }
 
         private Point DefaultPosition()
@@ -161,6 +184,36 @@ namespace WechatMentions
             UpdateVisibility();
         }
 
+        private void OpenBackups()
+        {
+            if (exiting) return;
+            backup.OpenFor(history.SelectedAccountId);
+            backup.ShowSchedule(backupScheduler.Statuses, backupScheduler.IsRunning, backupScheduler.NextCheck);
+            UpdateVisibility();
+        }
+
+        private void SaveBackupSettings(BackupSettings proposed)
+        {
+            string error;
+            if (!proposed.Save(backupSettingsPath, out error))
+            {
+                MessageBox.Show(backup, error, "备份设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            backupSettings = proposed;
+            backup.SetSettings(backupSettings);
+            backupScheduler.Configure(backupSettings);
+        }
+
+        private void SyncBackupAccounts()
+        {
+            if (!backupSettings.AccountsConfigured) backupSettings.AccountIds = accounts.Select(account => account.Id).ToList();
+            backup.SetSettings(backupSettings);
+            backup.SetLocalAccounts(accounts);
+            backupScheduler.SetAccounts(accounts);
+            if (!backupSettings.AccountsConfigured) backupScheduler.Configure(backupSettings);
+        }
+
         private async void LoadAccounts()
         {
             if (exiting || accountsLoading) return;
@@ -168,6 +221,7 @@ namespace WechatMentions
             userCancelled = false;
             pendingRead = false;
             selectionGeneration++;
+            history.SelectionGeneration = selectionGeneration;
             if (reader != null) reader.Cancel();
             lastResult = null;
             resultSource = null;
@@ -180,6 +234,7 @@ namespace WechatMentions
                 if (exiting || history.IsDisposed) return;
                 string preferred = accounts.Any(a => a.Id == history.SelectedAccountId) ? history.SelectedAccountId : catalog.DefaultAccountId;
                 accounts = catalog.Accounts;
+                SyncBackupAccounts();
                 history.SetAccounts(accounts, preferred);
                 pendingRead = !userCancelled && !String.IsNullOrEmpty(history.SelectedAccountId);
                 if (userCancelled) ShowCancelledStatus();
@@ -188,6 +243,7 @@ namespace WechatMentions
             {
                 if (exiting || history.IsDisposed) return;
                 accounts.Clear();
+                SyncBackupAccounts();
                 history.SetAccounts(accounts, null);
                 ReaderException known = error as ReaderException;
                 history.SetStatus(new SourceStatus { State = "unavailable", Headline = "未能取得账号列表",
@@ -205,6 +261,7 @@ namespace WechatMentions
         {
             if (exiting) return;
             selectionGeneration++;
+            history.SelectionGeneration = selectionGeneration;
             identityInvalidated = false;
             userCancelled = false;
             lastResult = null;
@@ -224,6 +281,7 @@ namespace WechatMentions
             pendingRead = false;
             userCancelled = true;
             selectionGeneration++;
+            history.SelectionGeneration = selectionGeneration;
             if (reader != null) reader.Cancel();
             ShowCancelledStatus();
         }
@@ -246,6 +304,24 @@ namespace WechatMentions
         private bool IsCurrentSelection(int generation, string accountId)
         {
             return !exiting && !history.IsDisposed && generation == selectionGeneration && history.SelectedAccountId == accountId;
+        }
+
+        private void HandleReplyMark(object sender, ReplyMarkEventArgs request)
+        {
+            if (request == null || request.Record == null || !IsCurrentSelection(request.Generation, request.AccountId)
+                || identityInvalidated || lastResult == null || lastResult.AccountId != request.AccountId) return;
+            HistoryRecord target = lastResult.Records.FirstOrDefault(record => record.Id == request.Record.Id
+                && record.IdentityType == request.Record.IdentityType && record.IdentityScope == request.Record.IdentityScope
+                && record.IdentityFingerprint == request.Record.IdentityFingerprint);
+            if (target == null) return;
+            string error;
+            if (!replyStates.TrySet(request.AccountId, target, request.Marked, out error))
+            {
+                MessageBox.Show(history, error, "手动标记未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            replyStates.Apply(lastResult);
+            history.RefreshReplyStates();
         }
 
         private async void RefreshStatus()
@@ -274,6 +350,8 @@ namespace WechatMentions
             identityInvalidated = false;
             userCancelled = false;
             int generation = selectionGeneration;
+            backupScheduler.YieldToForeground();
+            backup.CancelOperations();
             HistoryWorker active = new HistoryWorker(selected);
             reader = active;
             history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true,
@@ -281,15 +359,18 @@ namespace WechatMentions
                 ClientVersion = HistoryWorker.SupportedVersion });
             try
             {
-                HistoryResult result = await active.ReadAsync(delegate(SourceStatus status) {
+                Task<HistoryResult> reading = active.ReadAsync(delegate(SourceStatus status) {
                     if (exiting || history.IsDisposed || !history.IsHandleCreated) return;
                     try { history.BeginInvoke(new Action(delegate {
                         if (IsCurrentSelection(generation, selected.Id) && reader == active && !identityInvalidated && !userCancelled) history.SetStatus(status);
                     })); } catch (InvalidOperationException) { }
                 });
+                activeReadTask = reading;
+                HistoryResult result = await reading;
                 if (!IsCurrentSelection(generation, selected.Id)) return;
                 if (identityInvalidated) throw new ReaderException("ACCOUNT_CHANGED");
                 if (result.AccountId != selected.Id) throw new ReaderException("ACCOUNT_CHANGED");
+                replyStates.Apply(result);
                 lastResult = result;
                 resultSource = active.Source;
                 history.SetSelectedAccountLabel(result.AccountId, result.AccountName);
@@ -324,6 +405,7 @@ namespace WechatMentions
                 active.Dispose();
                 if (reader == active) reader = null;
                 refreshing = false;
+                activeReadTask = null;
                 StartPendingRead();
             }
         }
@@ -381,16 +463,23 @@ namespace WechatMentions
             else if (!visible && floating.Visible) floating.Hide();
         }
 
-        protected override void ExitThreadCore()
+        protected override async void ExitThreadCore()
         {
             if (exiting) return;
             exiting = true;
             if (reader != null) reader.Cancel();
             timer.Stop();
+            Task<HistoryResult> reading = activeReadTask;
+            Task stopBackups = backupScheduler.StopAsync();
+            Task stopViews = backup.StopAsync();
+            try { if (reading != null) await reading; } catch (Exception) { }
+            await Task.WhenAll(stopBackups, stopViews);
             tray.Visible = false;
             floating.Close();
             history.AllowClose = true;
             history.Close();
+            backup.AllowClose = true;
+            backup.Close();
             base.ExitThreadCore();
         }
 
@@ -399,7 +488,7 @@ namespace WechatMentions
             if (disposing)
             {
                 timer.Dispose(); tray.Dispose(); menu.Dispose();
-                floating.Dispose(); history.Dispose(); appIcon.Dispose();
+                floating.Dispose(); history.Dispose(); backup.Dispose(); appIcon.Dispose();
             }
             base.Dispose(disposing);
         }

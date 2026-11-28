@@ -1,0 +1,10 @@
+Supplemental package attribution from the original package declaration.
+{
+  "package": "vex-sdk-0.27.1",
+  "license": "MIT",
+  "authors": [
+    "Tropical"
+  ],
+  "repository": "https://github.com/vexide/vex-sdk/"
+}
+Standard license text is in the rav1e-support/crate-notices/LICENSE-TEXTS directory.

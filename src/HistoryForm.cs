@@ -22,11 +22,15 @@ namespace WechatMentions
         private readonly Button cancelButton;
         private readonly ComboBox accounts;
         private readonly ComboBox groups;
+        private readonly ComboBox replyFilter;
         private readonly DateTimePicker start;
         private readonly DateTimePicker end;
         private readonly CheckBox everyone;
         private readonly DataGridView grid;
         private readonly TextBox selectedBody;
+        private readonly Label replyDetail;
+        private readonly Button markReplyButton;
+        private readonly Button undoReplyButton;
         private readonly Label resultCaption;
         private readonly Label pageCaption;
         private readonly Button previousButton;
@@ -39,6 +43,9 @@ namespace WechatMentions
         public event EventHandler RefreshRequested;
         public event EventHandler CancelRequested;
         public event EventHandler AccountSelectionChanged;
+        public event EventHandler BackupRequested;
+        public event EventHandler<ReplyMarkEventArgs> ReplyMarkRequested;
+        public int SelectionGeneration { get; set; }
         public bool AllowClose { get; set; }
         public string SelectedAccountId
         {
@@ -72,8 +79,8 @@ namespace WechatMentions
             Text = "@我的历史消息";
             AccessibleName = "@我的历史消息面板";
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1080, 720);
-            MinimumSize = new Size(900, 650);
+            ClientSize = new Size(1220, 800);
+            MinimumSize = new Size(1050, 730);
             BackColor = Color.FromArgb(246, 248, 246);
             ForeColor = Ink;
             KeyPreview = true;
@@ -89,7 +96,7 @@ namespace WechatMentions
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 67));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             Controls.Add(root);
 
             TableLayoutPanel header = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
@@ -185,16 +192,18 @@ namespace WechatMentions
             facts.Controls.Add(MakeFact("最近成功读取", "尚无", out lastSuccessValue), 2, 0);
             root.Controls.Add(facts, 0, 2);
 
-            TableLayoutPanel filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Margin = new Padding(0, 0, 0, 8) };
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
+            TableLayoutPanel filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 2, Margin = new Padding(0, 0, 0, 8) };
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 19));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 13));
             filters.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             filters.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
             filters.Controls.Add(MakeLabel("群聊", smallFont, Muted), 0, 0);
             filters.Controls.Add(MakeLabel("开始日期（勾选启用，本机时区）", smallFont, Muted), 1, 0);
             filters.Controls.Add(MakeLabel("结束日期（含当天）", smallFont, Muted), 2, 0);
+            filters.Controls.Add(MakeLabel("回复状态", smallFont, Muted), 3, 0);
             foreach (Label caption in filters.Controls.OfType<Label>()) caption.Dock = DockStyle.Fill;
             groups = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "按群聊筛选" };
             groups.Items.Add(new GroupItem { Id = null, Name = "全部已读取群聊" });
@@ -202,6 +211,11 @@ namespace WechatMentions
             start = new DateTimePicker { Dock = DockStyle.Top, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", ShowCheckBox = true, Checked = false, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "开始日期，勾选后启用" };
             end = new DateTimePicker { Dock = DockStyle.Top, Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", ShowCheckBox = true, Checked = false, Enabled = false, Margin = new Padding(0, 0, 12, 0), AccessibleName = "结束日期，勾选后启用且包括当天" };
             everyone = new CheckBox { Text = "含 @所有人", Enabled = false, AutoSize = true, Margin = new Padding(0, 4, 0, 0), AccessibleName = "包括所有人提及" };
+            replyFilter = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false,
+                Margin = new Padding(0, 0, 12, 0), AccessibleName = "按回复状态筛选" };
+            replyFilter.Items.AddRange(new object[] { "全部回复状态", "未见群内回复", "自动已回复", "手动已回复" });
+            replyFilter.SelectedIndex = 0;
+            replyFilter.SelectedIndexChanged += delegate { ApplyFilters(); };
             groups.SelectedIndexChanged += delegate { ApplyFilters(); };
             start.ValueChanged += delegate { ApplyFilters(); };
             end.ValueChanged += delegate { ApplyFilters(); };
@@ -209,13 +223,14 @@ namespace WechatMentions
             filters.Controls.Add(groups, 0, 1);
             filters.Controls.Add(start, 1, 1);
             filters.Controls.Add(end, 2, 1);
-            filters.Controls.Add(everyone, 3, 1);
+            filters.Controls.Add(replyFilter, 3, 1);
+            filters.Controls.Add(everyone, 4, 1);
             root.Controls.Add(filters, 0, 3);
 
             TableLayoutPanel results = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 0, 8), BackColor = Color.White };
             results.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
             results.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            results.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+            results.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
             TableLayoutPanel paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(8, 2, 5, 2) };
             paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
@@ -260,23 +275,54 @@ namespace WechatMentions
             AddColumn("time", "时间（本机）", 19, 130);
             AddColumn("type", "提及类型", 13, 95);
             AddColumn("body", "消息摘要", 32, 150);
+            AddColumn("reply", "回复状态", 23, 160);
             grid.SelectionChanged += delegate { ShowSelectedBody(); };
             results.Controls.Add(grid, 0, 1);
             Panel detail = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9, 4, 9, 5), Margin = Padding.Empty };
             Label detailLabel = MakeLabel("选中一条消息查看完整正文（可复制）", smallFont, Muted);
             detailLabel.Dock = DockStyle.Top;
             detailLabel.Height = 20;
+            replyDetail = MakeLabel("", smallFont, Muted);
+            replyDetail.Dock = DockStyle.Top;
+            replyDetail.Height = 38;
+            replyDetail.AccessibleName = "回复判定依据";
+            FlowLayoutPanel replyActions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false, Margin = Padding.Empty };
+            markReplyButton = MakeButton("手动标记，我已回复");
+            markReplyButton.Width = 195;
+            markReplyButton.Height = 29;
+            markReplyButton.Enabled = false;
+            markReplyButton.AccessibleName = "手动标记，我已回复";
+            undoReplyButton = MakeButton("撤销手动标记");
+            undoReplyButton.Width = 145;
+            undoReplyButton.Height = 29;
+            undoReplyButton.Enabled = false;
+            undoReplyButton.AccessibleName = "撤销手动标记";
+            markReplyButton.Click += delegate { RequestReplyMark(true); };
+            undoReplyButton.Click += delegate { RequestReplyMark(false); };
+            replyActions.Controls.Add(markReplyButton);
+            replyActions.Controls.Add(undoReplyButton);
             selectedBody = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(248, 250, 248), ForeColor = Ink, Font = bodyFont, AccessibleName = "选中消息的完整正文" };
             selectedBody.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Control && e.KeyCode == Keys.A) { selectedBody.SelectAll(); e.SuppressKeyPress = true; } };
             detail.Controls.Add(selectedBody);
+            detail.Controls.Add(replyDetail);
             detail.Controls.Add(detailLabel);
+            detail.Controls.Add(replyActions);
             results.Controls.Add(detail, 0, 2);
             root.Controls.Add(results, 0, 4);
 
+            Panel footerPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            Button backupButton = MakeButton("文件与照片备份");
+            backupButton.Dock = DockStyle.Right;
+            backupButton.Width = 160;
+            backupButton.AccessibleName = "文件与照片备份";
+            backupButton.Click += delegate { EventHandler handler = BackupRequested; if (handler != null) handler(this, EventArgs.Empty); };
             Label footer = MakeLabel("拖动悬浮按钮调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
             footer.Dock = DockStyle.Fill;
             footer.TextAlign = ContentAlignment.MiddleLeft;
-            root.Controls.Add(footer, 0, 5);
+            footerPanel.Controls.Add(footer);
+            footerPanel.Controls.Add(backupButton);
+            root.Controls.Add(footerPanel, 0, 5);
         }
 
         public void SetAccounts(List<AccountOption> options, string preferredId)
@@ -424,8 +470,8 @@ namespace WechatMentions
                 if (oldId != null)
                     for (int i = 1; i < groups.Items.Count; i++)
                         if (String.Equals(((GroupItem)groups.Items[i]).Id, oldId, StringComparison.Ordinal)) { groups.SelectedIndex = i; break; }
-                if (accountChanged) { start.Checked = false; end.Checked = false; everyone.Checked = false; }
-                groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = true;
+                if (accountChanged) { start.Checked = false; end.Checked = false; everyone.Checked = false; replyFilter.SelectedIndex = 0; }
+                groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = replyFilter.Enabled = true;
             }
             finally { updatingFilters = false; }
             coverageValue.Text = String.IsNullOrWhiteSpace(result.Coverage) ? "范围未知，不代表全部历史" : result.Coverage;
@@ -443,6 +489,8 @@ namespace WechatMentions
             page = 0;
             grid.Rows.Clear();
             selectedBody.Clear();
+            replyDetail.Text = "";
+            markReplyButton.Enabled = undoReplyButton.Enabled = false;
             updatingFilters = true;
             groups.Items.Clear();
             groups.Items.Add(new GroupItem { Id = null, Name = "全部已读取群聊" });
@@ -450,7 +498,8 @@ namespace WechatMentions
             start.Checked = false;
             end.Checked = false;
             everyone.Checked = false;
-            groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = false;
+            replyFilter.SelectedIndex = 0;
+            groups.Enabled = start.Enabled = end.Enabled = everyone.Enabled = replyFilter.Enabled = false;
             updatingFilters = false;
             previousButton.Enabled = nextButton.Enabled = false;
             pageCaption.Text = "";
@@ -461,7 +510,19 @@ namespace WechatMentions
 
         private void ApplyFilters()
         {
+            RefreshFiltered(true);
+        }
+
+        public void RefreshReplyStates()
+        {
+            RefreshFiltered(false);
+        }
+
+        private void RefreshFiltered(bool resetPage)
+        {
             if (updatingFilters || current == null) return;
+            HistoryRecord selected = grid.CurrentRow == null ? null : grid.CurrentRow.Tag as HistoryRecord;
+            string selectedId = selected == null ? null : selected.Id;
             if (start.Checked && end.Checked && start.Value.Date > end.Value.Date)
             {
                 filtered.Clear();
@@ -473,9 +534,14 @@ namespace WechatMentions
             GroupItem group = groups.SelectedItem as GroupItem;
             filtered = HistoryFilter.Filter(current.Records ?? new List<HistoryRecord>(), group == null ? null : group.Id,
                 start.Checked ? (DateTime?)start.Value.Date : null,
-                end.Checked ? (DateTime?)end.Value.Date : null, everyone.Checked);
-            page = 0;
+                end.Checked ? (DateTime?)end.Value.Date : null, everyone.Checked,
+                new[] { "all", "unseen", "automatic", "manual" }[Math.Max(0, replyFilter.SelectedIndex)]);
+            page = resetPage ? 0 : Math.Min(page, Math.Max(0, (filtered.Count - 1) / PageSize));
             RenderPage();
+            if (!resetPage && selectedId != null)
+                foreach (DataGridViewRow row in grid.Rows)
+                    if (((HistoryRecord)row.Tag).Id == selectedId)
+                    { grid.CurrentCell = row.Cells[0]; row.Selected = true; ShowSelectedBody(); break; }
         }
 
         private void RenderPage()
@@ -492,7 +558,7 @@ namespace WechatMentions
                     if (snippet.Length > 180) snippet = snippet.Substring(0, 180) + "…";
                     int row = grid.Rows.Add(String.IsNullOrWhiteSpace(record.GroupName) ? "群名不可取得" : record.GroupName,
                         String.IsNullOrWhiteSpace(record.SenderName) ? "发送人不可取得" : record.SenderName,
-                        DateTimeOffset.FromUnixTimeSeconds(record.Timestamp).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), MentionLabel(record.MentionType), snippet);
+                        DateTimeOffset.FromUnixTimeSeconds(record.Timestamp).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), MentionLabel(record.MentionType), snippet, record.ReplyLabel);
                     grid.Rows[row].Tag = record;
                 }
                 if (grid.Rows.Count > 0) { grid.CurrentCell = grid.Rows[0].Cells[0]; grid.Rows[0].Selected = true; }
@@ -521,6 +587,27 @@ namespace WechatMentions
             if (selectedBody == null) return;
             HistoryRecord record = grid.CurrentRow == null ? null : grid.CurrentRow.Tag as HistoryRecord;
             selectedBody.Text = record == null ? "" : String.IsNullOrEmpty(record.Body) ? "正文不可取得" : record.Body;
+            if (replyDetail == null) return;
+            markReplyButton.Enabled = record != null && !record.ManuallyReplied && ReplyStateStore.CanPersist(record);
+            undoReplyButton.Enabled = record != null && record.ManuallyReplied && ReplyStateStore.CanPersist(record);
+            if (record == null) { replyDetail.Text = ""; return; }
+            string evidence = record.ReplyTime.HasValue && record.ReplyTime.Value > record.Timestamp
+                && record.ReplyEvidence == "subsequent-self-message"
+                ? "依据：本人于 " + DateTimeOffset.FromUnixTimeSeconds(record.ReplyTime.Value).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") + " 在本群后续发言。"
+                : record.ReplyEvidence == "same-second-uncertain" ? "存在同秒本人发言，先后无法确认；未见群内回复不等于没有回复。"
+                : record.ReplyEvidence == "identity-conflict" ? "这条消息的来源身份有冲突，暂不能判断后续回复或保存手动标记。"
+                : "当前可读范围未找到可信后续发言；未见群内回复不等于没有回复。";
+            replyDetail.Text = (record.ManuallyReplied ? "手动标记，我已回复。" : "") + evidence
+                + (current != null && !String.IsNullOrEmpty(current.ReplyCoverage) ? " " + current.ReplyCoverage : "");
+        }
+
+        private void RequestReplyMark(bool marked)
+        {
+            HistoryRecord record = grid.CurrentRow == null ? null : grid.CurrentRow.Tag as HistoryRecord;
+            if (current == null || record == null || !ReplyStateStore.CanPersist(record)) return;
+            EventHandler<ReplyMarkEventArgs> handler = ReplyMarkRequested;
+            if (handler != null) handler(this, new ReplyMarkEventArgs { AccountId = current.AccountId,
+                Record = record, Generation = SelectionGeneration, Marked = marked });
         }
 
         private static string MentionLabel(string type)

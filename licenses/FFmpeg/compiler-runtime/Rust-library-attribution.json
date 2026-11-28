@@ -1,0 +1,68 @@
+{
+  "upstream_commit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+  "default_license": {
+    "copyright": [
+      "The Rust Project Developers (see https://thanks.rust-lang.org)"
+    ],
+    "spdx": "Apache-2.0 OR MIT"
+  },
+  "library_entries": [
+    {
+      "children": [
+        {
+          "license": {
+            "copyright": [
+              "The Rust Project Developers (see https://thanks.rust-lang.org)"
+            ],
+            "spdx": "Apache-2.0 OR MIT"
+          },
+          "name": "mod.rs",
+          "type": "file"
+        }
+      ],
+      "license": {
+        "copyright": [
+          "1991-2024 Unicode, Inc"
+        ],
+        "spdx": "Unicode-3.0"
+      },
+      "name": "library/core/src/unicode",
+      "type": "directory"
+    },
+    {
+      "children": [],
+      "license": {
+        "copyright": [
+          "2014 Alex Crichton",
+          "The Rust Project Developers (see https://thanks.rust-lang.org)"
+        ],
+        "spdx": "Apache-2.0 OR MIT"
+      },
+      "name": "library/backtrace",
+      "type": "directory"
+    },
+    {
+      "children": [],
+      "license": {
+        "copyright": [
+          "2019 The Crossbeam Project Developers",
+          "The Rust Project Developers (see https://thanks.rust-lang.org)"
+        ],
+        "spdx": "Apache-2.0 OR MIT"
+      },
+      "name": "library/std/src/sync/mpmc",
+      "type": "directory"
+    },
+    {
+      "license": {
+        "copyright": [
+          "2016 The Fuchsia Authors",
+          "The Rust Project Developers (see https://thanks.rust-lang.org)"
+        ],
+        "spdx": "BSD-2-Clause AND (Apache-2.0 OR MIT)"
+      },
+      "name": "library/std/src/sys/sync/mutex/fuchsia.rs",
+      "type": "file"
+    }
+  ]
+}

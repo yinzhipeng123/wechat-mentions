@@ -9,3 +9,6 @@
 *.ico binary
 *.zip binary
 *.exe binary
+
+# Preserve upstream notices verbatim, including their original whitespace.
+/licenses/FFmpeg/** -text -whitespace

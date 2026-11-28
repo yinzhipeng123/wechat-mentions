@@ -1,0 +1,19 @@
+Supplemental package attribution (not an upstream LICENSE file).
+
+{
+  "package": "wit-bindgen-rt-0.39.0",
+  "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+  "authors": null,
+  "repository": "https://github.com/bytecodealliance/wit-bindgen",
+  "upstream_vcs": {
+    "git": {
+      "sha1": "f2393e6e98fa5f9236cac580db8a3fc9de6a4b70"
+    },
+    "path_in_vcs": "crates/guest-rust/rt"
+  }
+}
+
+The original package declares the license expression above. Its source archive
+is preserved separately with the Cargo.lock checksum. Where the original archive
+does not contain a separate license file, the declaration and any source header
+are preserved here; standard permission text is under ../LICENSE-TEXTS/.

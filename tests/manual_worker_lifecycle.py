@@ -181,8 +181,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("cancel", "eof", "both"), default="both")
     parser.add_argument("--root", type=Path, default=Path("D:/xwechat_files"))
+    parser.add_argument("--release", type=Path, default=Path(__file__).resolve().parents[1] / "dist/WechatMentions-0.4.0")
     args = parser.parse_args()
-    executable = Path(__file__).resolve().parents[1] / "dist/WechatMentions/reader/WechatMentions.Reader.exe"
+    executable = args.release / "reader/WechatMentions.Reader.exe"
     if not executable.is_file():
         raise RuntimeError("HELPER_MISSING")
     modes = ("cancel", "eof") if args.mode == "both" else (args.mode,)

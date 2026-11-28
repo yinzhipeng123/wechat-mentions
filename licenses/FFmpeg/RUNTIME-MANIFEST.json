@@ -1,0 +1,49 @@
+{
+  "version": "n8.1.3-41-ga8029b6528-20261127",
+  "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-27-12-42/ffmpeg-n8.1.3-41-ga8029b6528-win64-lgpl-shared-8.1.zip",
+  "archive_sha256": "bb63313643f91add6ab97f546c216b07378476f4953f983c9e1c8875f4ff9558",
+  "archive_bytes": 81544084,
+  "runtime_bytes": 168157696,
+  "files": [
+    {
+      "name": "avcodec-62.dll",
+      "bytes": 93854720,
+      "sha256": "5ce71e920aeca43d4ea44ccfabbe04e19109c92d485ec914f319f980c65a9f01"
+    },
+    {
+      "name": "avdevice-62.dll",
+      "bytes": 4950016,
+      "sha256": "967fb7b59ec2dada9fcb2d2dc1747baaa457af70861be2830bc90f1277edead0"
+    },
+    {
+      "name": "avfilter-11.dll",
+      "bytes": 32132608,
+      "sha256": "c53e24f23ff253c9d30ada98a12383b6686f1eac890287896910dfd39b571d59"
+    },
+    {
+      "name": "avformat-62.dll",
+      "bytes": 19936256,
+      "sha256": "1fb945f0e1fd0970837fd45e48203f39b64d2fffd94d92b59eb5b05dc1198471"
+    },
+    {
+      "name": "avutil-60.dll",
+      "bytes": 3025920,
+      "sha256": "a9675dd29ed154905a98898934b5c5675e0cc0e07ca4a9fc5739760de033a851"
+    },
+    {
+      "name": "ffmpeg.exe",
+      "bytes": 554496,
+      "sha256": "ade12befc809f5781f585145a9dfb929e19e223b526036b0a01a6deb766e2d5b"
+    },
+    {
+      "name": "swresample-6.dll",
+      "bytes": 749568,
+      "sha256": "044de5b2fb239886199de70068791aa39ae59c25b588143f4e1d6d7825e5dc79"
+    },
+    {
+      "name": "swscale-9.dll",
+      "bytes": 12954112,
+      "sha256": "71adf2c1030fa6e0c9d40037a3360095ecb8607f203d623047ae2d9b26e3cae0"
+    }
+  ]
+}

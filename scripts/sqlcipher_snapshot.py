@@ -302,6 +302,7 @@ def snapshot_database(
                 temporary.unlink(missing_ok=True)
                 temporary = None
         return {
+            "source_epoch": hashlib.sha256(db[:16]).hexdigest(),
             "page_count": total_pages,
             "source_bytes": len(db),
             "wal_bytes": len(wal),

@@ -23,5 +23,8 @@ __pycache__/
 *.sqlite3
 *.log
 settings.ini
+reply-state.json
+backup-settings.json
+*.partial
 data-root.txt
 /work/
