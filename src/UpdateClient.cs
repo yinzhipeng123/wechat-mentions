@@ -35,6 +35,19 @@ namespace WechatMentions
 
     internal sealed class UpdateWebTransport : IUpdateTransport
     {
+        private readonly Func<HttpWebRequest, IWebProxy, CancellationToken, UpdateHttpResponse> sendRequest;
+        private readonly Func<Uri, IWebProxy> systemProxy;
+        private readonly Func<IWebProxy> nativeSystemProxy;
+
+        internal UpdateWebTransport() : this(SendRequest, ResolveSystemProxy, CreateSystemProxy) { }
+        internal UpdateWebTransport(Func<HttpWebRequest, IWebProxy, CancellationToken, UpdateHttpResponse> sendRequest,
+            Func<Uri, IWebProxy> systemProxy, Func<IWebProxy> nativeSystemProxy = null)
+        {
+            if (sendRequest == null || systemProxy == null) throw new ArgumentNullException();
+            this.sendRequest = sendRequest; this.systemProxy = systemProxy;
+            this.nativeSystemProxy = nativeSystemProxy ?? (() => null);
+        }
+
         internal static HttpWebRequest CreateRequest(Uri uri, bool metadata)
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
@@ -57,22 +70,131 @@ namespace WechatMentions
         public UpdateHttpResponse Send(Uri uri, bool metadata, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            if (!PreferDirect(uri)) return SendUsingProxy(uri, metadata, nativeSystemProxy(), 30000, token);
+            try { return SendUsingProxy(uri, metadata, null, metadata ? 3000 : 5000, token); }
+            catch (WebException error)
+            {
+                token.ThrowIfCancellationRequested();
+                if (error.Status != WebExceptionStatus.ConnectFailure && error.Status != WebExceptionStatus.NameResolutionFailure &&
+                    error.Status != WebExceptionStatus.Timeout) throw;
+                IWebProxy proxy = ResolveProxy(uri, token);
+                token.ThrowIfCancellationRequested();
+                // A missing/bypassed system proxy is the same route; do not retry it.
+                if (proxy == null) throw;
+                return SendUsingProxy(uri, metadata, proxy, 30000, token);
+            }
+        }
+
+        internal static bool PreferDirect(Uri uri)
+        {
+            return uri != null && uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort &&
+                String.IsNullOrEmpty(uri.UserInfo) && String.IsNullOrEmpty(uri.Fragment) &&
+                (uri.Host.Equals("gitee.com", StringComparison.OrdinalIgnoreCase) ||
+                 uri.Host.Equals("foruda.gitee.com", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static IWebProxy ResolveSystemProxy(Uri uri)
+        { return ResolveSystemProxy(uri, WebRequest.DefaultWebProxy); }
+
+        internal static IWebProxy CreateSystemProxy()
+        {
+            // Keep the native PAC/failover implementation inside HttpWebRequest,
+            // where Abort and its deadline remain effective. This is a fresh instance.
+            IWebProxy proxy = WebRequest.GetSystemWebProxy();
+            if (proxy != null) proxy.Credentials = null;
+            return proxy;
+        }
+
+        internal static IWebProxy ResolveSystemProxy(Uri uri, IWebProxy configured)
+        {
+            if (configured == null || configured.IsBypassed(uri)) return null;
+            Uri target = configured.GetProxy(uri);
+            if (target == null || target == uri) return null;
+            // Snapshot only this route; never change the process/system proxy or forward credentials.
+            UriBuilder anonymous = new UriBuilder(target) { UserName = String.Empty, Password = String.Empty };
+            return new WebProxy(anonymous.Uri) { Credentials = null };
+        }
+
+        private IWebProxy ResolveProxy(Uri uri, CancellationToken token)
+        {
+            // PAC/WPAD evaluation may block independently of HttpWebRequest.
+            // Stop waiting on cancellation/deadline and never send a late request.
+            Task<IWebProxy> resolution = Task.Run(() => systemProxy(uri));
+            resolution.ContinueWith(failed => { failed.Exception.Handle(error => true); },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (Task.WaitAny(new Task[] { resolution }, 10000, token) < 0)
+                throw new WebException("System proxy resolution timed out.", WebExceptionStatus.Timeout);
+            token.ThrowIfCancellationRequested();
+            return resolution.GetAwaiter().GetResult();
+        }
+
+        private UpdateHttpResponse SendUsingProxy(Uri uri, bool metadata, IWebProxy proxy, int timeout, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
             HttpWebRequest request = CreateRequest(uri, metadata);
+            request.Timeout = timeout;
+            return sendRequest(request, proxy, token);
+        }
+
+        private static UpdateHttpResponse SendRequest(HttpWebRequest request, IWebProxy proxy, CancellationToken token)
+        {
             CancellationTokenRegistration registration = token.Register(request.Abort);
+            // HttpWebRequest.Timeout alone may not bound DNS resolution. Abort only
+            // while waiting for headers; the returned body keeps its 30-second read timeout.
+            object deadlineLock = new object();
+            bool headersReceived = false, deadlineExpired = false;
+            Timer deadline = new Timer(delegate {
+                lock (deadlineLock)
+                {
+                    if (headersReceived) return;
+                    deadlineExpired = true;
+                    request.Abort();
+                }
+            }, null, request.Timeout, Timeout.Infinite);
+            HttpWebResponse response = null;
             try
             {
-                HttpWebResponse response;
-                try { response = (HttpWebResponse)request.GetResponse(); }
+                try
+                {
+                    // Assigning Proxy can itself evaluate native PAC. Do it only
+                    // after Abort and the connection deadline have been registered.
+                    request.Proxy = proxy;
+                    token.ThrowIfCancellationRequested();
+                    response = (HttpWebResponse)request.GetResponse();
+                }
                 catch (WebException error)
                 {
-                    token.ThrowIfCancellationRequested();
                     response = error.Response as HttpWebResponse;
+                    token.ThrowIfCancellationRequested();
+                    // A TLS or HTTP failure must never become a proxy retry, even
+                    // if the connection deadline happens to fire concurrently.
+                    if (error.Status == WebExceptionStatus.TrustFailure || error.Status == WebExceptionStatus.SecureChannelFailure) throw;
+                    bool expired;
+                    lock (deadlineLock) { headersReceived = true; expired = deadlineExpired; }
+                    if (response == null && expired)
+                    {
+                        if (error.Response != null) error.Response.Close();
+                        throw new WebException("Update connection deadline exceeded.", WebExceptionStatus.Timeout);
+                    }
                     if (response == null) throw;
                 }
+                lock (deadlineLock)
+                {
+                    headersReceived = true;
+                    if (deadlineExpired && response.StatusCode == HttpStatusCode.OK)
+                        throw new WebException("Update connection deadline exceeded.", WebExceptionStatus.Timeout);
+                }
                 return new UpdateHttpResponse { Status = (int)response.StatusCode, Location = response.Headers["Location"],
-                    Length = response.ContentLength, Body = response.GetResponseStream(), Owner = response, Cancellation = registration };
+                    Length = response.ContentLength, Body = response.StatusCode == HttpStatusCode.OK ? response.GetResponseStream() : Stream.Null,
+                    Owner = response, Cancellation = registration };
             }
-            catch { registration.Dispose(); throw; }
+            catch
+            {
+                try { if (response != null) response.Close(); }
+                finally { registration.Dispose(); }
+                throw;
+            }
+            finally { lock (deadlineLock) headersReceived = true; deadline.Dispose(); }
         }
     }
 
@@ -418,7 +540,7 @@ namespace WechatMentions
                         (release.ExpectedSha256 != null && !String.Equals(expected, release.ExpectedSha256, StringComparison.OrdinalIgnoreCase) ||
                         !String.IsNullOrEmpty(release.Package.Digest) && !String.Equals(expected, release.Package.Digest.Substring(7), StringComparison.OrdinalIgnoreCase)))
                         throw SourceMismatch();
-                    return DownloadFromSource(release, expected, stageParent, progress, token);
+                    return DownloadFromSource(release, expected, stageParent, progress, token, release.Channel == UpdateChannel.Auto);
                 }
                 catch (UpdateException error)
                 {
@@ -436,7 +558,7 @@ namespace WechatMentions
                     if (!String.Equals(expected, alternateExpected, StringComparison.OrdinalIgnoreCase) ||
                         !String.IsNullOrEmpty(alternate.Package.Digest) && !String.Equals(expected, alternate.Package.Digest.Substring(7), StringComparison.OrdinalIgnoreCase))
                         throw SourceMismatch();
-                    return DownloadFromSource(alternate, expected, stageParent, progress, token);
+                    return DownloadFromSource(alternate, expected, stageParent, progress, token, false);
                 }
             }, cancellationToken, TimeSpan.FromMinutes(30));
         }
@@ -479,7 +601,8 @@ namespace WechatMentions
                 error.Code == "rate_limited" || error.Code == "http_error" || error.Code == "asset_missing" || error.Code == "asset_unavailable";
         }
 
-        private PreparedUpdate DownloadFromSource(UpdateRelease release, string expected, string stageParent, IProgress<UpdateProgress> progress, CancellationToken token)
+        private PreparedUpdate DownloadFromSource(UpdateRelease release, string expected, string stageParent, IProgress<UpdateProgress> progress,
+            CancellationToken token, bool allowSlowFallback)
         {
                 string session = null;
                 try
@@ -516,7 +639,9 @@ namespace WechatMentions
                                 output.Write(buffer, 0, count);
                                 length += count;
                                 // Measure time waiting on the network, excluding local file writes.
-                                if (networkMilliseconds >= 30000)
+                                // Low speed is an Auto source-selection heuristic, not
+                                // a reason to abort the user's fixed or final source.
+                                if (allowSlowFallback && networkMilliseconds >= 30000)
                                 {
                                     if ((length - windowBytes) * 1000L / networkMilliseconds < 65536)
                                         throw new UpdateException("network_slow", "当前更新来源传输持续过慢，请切换来源或稍后重试。");

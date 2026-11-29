@@ -63,6 +63,137 @@ namespace WechatMentions
             }
         }
 
+        private sealed class SyntheticProxy : IWebProxy
+        {
+            internal Uri Target;
+            internal bool Bypass;
+            internal int ResolveCalls;
+            public ICredentials Credentials { get; set; }
+            public Uri GetProxy(Uri destination) { ResolveCalls++; return Target ?? destination; }
+            public bool IsBypassed(Uri host) { ResolveCalls++; return Bypass; }
+        }
+
+        private static void NetworkRouteTests()
+        {
+            Uri metadataUri = new Uri(UpdateClient.GiteeMetadataUrl);
+            Uri cdnUri = new Uri("https://foruda.gitee.com/attach_file/synthetic/package.zip?signature=synthetic");
+            foreach (Uri uri in new[] { metadataUri, cdnUri })
+            {
+                int proxyQueries = 0, requests = 0;
+                UpdateWebTransport direct = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    requests++;
+                    Check(request.RequestUri == uri && route == null, "Gitee official requests use the same URI directly first");
+                    Check(request.Timeout == (uri == metadataUri ? 3000 : 5000) && request.ReadWriteTimeout == 30000,
+                        "direct header deadline is short while body reads retain their timeout");
+                    Check(!request.AllowAutoRedirect && request.Credentials == null && !request.UseDefaultCredentials &&
+                        !request.PreAuthenticate && request.CookieContainer == null && request.Headers["Authorization"] == null,
+                        "direct route remains anonymous and redirects remain validated by client");
+                    return Response(200, new byte[0]);
+                }, delegate(Uri uriToResolve) { proxyQueries++; throw new Exception("Successful direct request must not inspect system proxy."); });
+                using (direct.Send(uri, uri == metadataUri, CancellationToken.None)) { }
+                Check(requests == 1 && proxyQueries == 0, "successful Gitee direct route avoids proxy/PAC resolution");
+            }
+            foreach (string unsafeUrl in new[] { "http://gitee.com/a", "https://gitee.com:444/a", "https://gitee.com.evil.test/a",
+                "https://user@gitee.com/a", "https://gitee.com/a#fragment", "https://api.github.com/a", "https://foruda.gitee.com.evil.test/a" })
+                Check(!UpdateWebTransport.PreferDirect(new Uri(unsafeUrl)), "direct routing is limited to exact anonymous Gitee HTTPS hosts");
+
+            SyntheticProxy configured = new SyntheticProxy { Target = new Uri("http://synthetic-user:synthetic-password@127.0.0.1:8888"),
+                Credentials = new NetworkCredential("synthetic-user", "synthetic-password") };
+            IWebProxy anonymous = UpdateWebTransport.ResolveSystemProxy(metadataUri, configured);
+            Check(anonymous != null && anonymous.Credentials == null && String.IsNullOrEmpty(anonymous.GetProxy(metadataUri).UserInfo),
+                "proxy snapshot contains neither credentials nor URI user information");
+            Check(configured.Credentials != null && !String.IsNullOrEmpty(configured.Target.UserInfo), "system proxy is never mutated");
+            Check(UpdateWebTransport.ResolveSystemProxy(metadataUri, null) == null, "absent system proxy is recognized as direct");
+            Check(UpdateWebTransport.ResolveSystemProxy(metadataUri, new SyntheticProxy { Bypass = true }) == null,
+                "bypass policy is recognized as direct");
+            Check(UpdateWebTransport.ResolveSystemProxy(metadataUri, new SyntheticProxy { Target = metadataUri }) == null,
+                "proxy resolver returning destination is recognized as direct");
+
+            int githubRequests = 0;
+            SyntheticProxy nativeProxy = new SyntheticProxy { Target = new Uri("http://127.0.0.1:8888") };
+            UpdateWebTransport github = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                githubRequests++;
+                Check(route == nativeProxy, "GitHub preserves native system proxy instance");
+                Check(nativeProxy.ResolveCalls == 0, "GitHub does not eagerly resolve PAC (observed calls " + nativeProxy.ResolveCalls + ")");
+                Check(request.Timeout == 30000, "GitHub preserves original request timeout");
+                return Response(200, new byte[0]);
+            }, delegate(Uri uri) { throw new Exception("GitHub must not flatten system PAC into a proxy snapshot."); }, () => nativeProxy);
+            using (github.Send(new Uri(UpdateClient.MetadataUrl), true, CancellationToken.None)) { }
+            Check(githubRequests == 1, "GitHub has no new direct/proxy retry cycle");
+            IWebProxy freshProxy = UpdateWebTransport.CreateSystemProxy(), secondProxy = UpdateWebTransport.CreateSystemProxy();
+            Check(freshProxy != null && secondProxy != null && !Object.ReferenceEquals(freshProxy, secondProxy) &&
+                freshProxy.Credentials == null && secondProxy.Credentials == null,
+                "native system proxies are independent anonymous instances without changing global proxy credentials");
+
+            foreach (WebExceptionStatus status in new[] { WebExceptionStatus.ConnectFailure, WebExceptionStatus.NameResolutionFailure, WebExceptionStatus.Timeout })
+            {
+                int requests = 0, resolutions = 0;
+                HttpWebRequest initial = null;
+                UpdateWebTransport fallback = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    requests++;
+                    if (requests == 1) { initial = request; throw new WebException("Synthetic availability failure.", status); }
+                    Check(request != initial && request.RequestUri == initial.RequestUri && route == anonymous && request.Timeout == 30000,
+                        "availability retry creates a fresh same-URI request through anonymous system proxy");
+                    Check(request.Credentials == null && request.CookieContainer == null && request.Headers["Authorization"] == null,
+                        "proxy retry carries no request credentials or cookies");
+                    return Response(200, new byte[0]);
+                }, delegate(Uri uri) { resolutions++; return anonymous; });
+                using (fallback.Send(metadataUri, true, CancellationToken.None)) { }
+                Check(requests == 2 && resolutions == 1, "only one proxy retry after direct availability failure");
+            }
+            foreach (WebExceptionStatus status in new[] { WebExceptionStatus.TrustFailure, WebExceptionStatus.SecureChannelFailure,
+                WebExceptionStatus.RequestCanceled, WebExceptionStatus.ProtocolError, WebExceptionStatus.ReceiveFailure })
+            {
+                int requests = 0, resolutions = 0;
+                UpdateWebTransport rejected = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    requests++; throw new WebException("Synthetic non-retriable failure.", status);
+                }, delegate(Uri uri) { resolutions++; return anonymous; });
+                try { rejected.Send(metadataUri, true, CancellationToken.None); throw new Exception("Expected request failure."); }
+                catch (WebException error) { Check(error.Status == status, "security and non-connect errors retain original classification"); }
+                Check(requests == 1 && resolutions == 0, "TLS/cancellation/HTTP/body errors never choose another proxy route");
+            }
+            foreach (int status in new[] { 301, 403, 404, 429, 500 })
+            {
+                int resolutions = 0;
+                UpdateWebTransport answered = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    return Response(status, new byte[0]);
+                }, delegate(Uri uri) { resolutions++; return anonymous; });
+                using (UpdateHttpResponse response = answered.Send(metadataUri, true, CancellationToken.None))
+                    Check(response.Status == status && resolutions == 0, "HTTP response goes unchanged to normal redirect/security/status validation");
+            }
+            int noProxyRequests = 0;
+            UpdateWebTransport noProxy = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                noProxyRequests++; throw new WebException("Synthetic direct timeout.", WebExceptionStatus.Timeout);
+            }, delegate(Uri uri) { return null; });
+            try { noProxy.Send(metadataUri, true, CancellationToken.None); throw new Exception("Expected timeout."); }
+            catch (WebException error) { Check(error.Status == WebExceptionStatus.Timeout && noProxyRequests == 1, "direct system route is never retried as a proxy"); }
+
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            {
+                int resolutions = 0;
+                UpdateWebTransport canceled = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    cancellation.Cancel(); throw new WebException("Synthetic canceled timeout.", WebExceptionStatus.Timeout);
+                }, delegate(Uri uri) { resolutions++; return anonymous; });
+                try { canceled.Send(metadataUri, true, cancellation.Token); throw new Exception("Expected cancellation."); }
+                catch (OperationCanceledException) { Check(resolutions == 0, "user cancellation wins over a concurrent timeout and prevents proxy retry"); }
+            }
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            using (ManualResetEvent resolverStarted = new ManualResetEvent(false))
+            using (ManualResetEvent releaseResolver = new ManualResetEvent(false))
+            {
+                int requests = 0;
+                UpdateWebTransport blocked = new UpdateWebTransport(delegate(HttpWebRequest request, IWebProxy route, CancellationToken token) {
+                    Interlocked.Increment(ref requests); throw new WebException("Synthetic direct outage.", WebExceptionStatus.ConnectFailure);
+                }, delegate(Uri uri) { resolverStarted.Set(); releaseResolver.WaitOne(); return anonymous; });
+                Task waiting = Task.Run(() => blocked.Send(metadataUri, true, cancellation.Token));
+                Check(resolverStarted.WaitOne(3000), "synthetic blocked PAC resolver entered");
+                cancellation.Cancel();
+                try { waiting.GetAwaiter().GetResult(); throw new Exception("Expected cancellation."); }
+                catch (OperationCanceledException) { Check(requests == 1, "proxy resolution honors cancellation before sending a retry"); }
+                finally { releaseResolver.Set(); }
+            }
+        }
+
         private sealed class SyntheticClock
         {
             internal long Value;
@@ -599,6 +730,49 @@ namespace WechatMentions
                 "exact 64 KiB/s boundary keeps the verified original source without fallback");
             boundary.Client.CleanupPrepared(prepared);
             boundary.CheckClean("64 KiB/s boundary download cleans its owned stage");
+
+            foreach (UpdateChannel channel in new[] { UpdateChannel.Gitee, UpdateChannel.GitHub })
+            {
+                SyntheticClock fixedClock = new SyntheticClock();
+                ChannelDownloadHarness fixedSlow = new ChannelDownloadHarness(package, fixedClock);
+                byte[] ignoredChecksum;
+                UpdateRelease fixedRelease = channel == UpdateChannel.Gitee ? fixedSlow.Release : Release(package, out ignoredChecksum);
+                fixedRelease.Channel = channel;
+                RateStream fixedBody = new RateStream(package, fixedClock, 48 * 1024);
+                string fixedUrl = channel == UpdateChannel.Gitee ? fixedSlow.GiteePackageUrl : fixedSlow.GitHubPackageUrl;
+                fixedSlow.Transport.Responses[fixedUrl] = delegate {
+                    return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = fixedBody };
+                };
+                prepared = fixedSlow.Client.DownloadAsync(fixedRelease, fixedSlow.Stage, fixedSlow.Progress, CancellationToken.None).GetAwaiter().GetResult();
+                Check(fixedBody.PositiveReads > 60 && fixedClock.Value > 60000,
+                    "fixed slow source spans multiple low-speed windows without a real-time wait: " + channel);
+                Check(prepared.Source == channel && prepared.PackageSha256 == Hash(package) && fixedSlow.Progress.SwitchingSources.Count == 0,
+                    "fixed source at 48 KiB/s finishes with full validation instead of being aborted: " + channel);
+                Check(!fixedSlow.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(fixedSlow.Tag))
+                    && !fixedSlow.Transport.Requests.Contains(UpdateClient.GiteeTagUrl(fixedSlow.Tag)),
+                    "fixed slow source does not contact counterpart metadata: " + channel);
+                fixedSlow.Client.CleanupPrepared(prepared);
+                fixedSlow.CheckClean("fixed slow source cleans the complete owned session: " + channel);
+            }
+
+            SyntheticClock bothClock = new SyntheticClock();
+            ChannelDownloadHarness bothSlow = new ChannelDownloadHarness(package, bothClock);
+            RateStream initialBody = new RateStream(package, bothClock, 48 * 1024);
+            RateStream finalBody = new RateStream(package, bothClock, 48 * 1024);
+            bothSlow.Transport.Responses[bothSlow.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = initialBody };
+            };
+            bothSlow.Transport.Responses[bothSlow.GitHubPackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = finalBody };
+            };
+            prepared = bothSlow.Download();
+            Check(initialBody.PositiveReads == 30 && finalBody.PositiveReads > 60 && bothClock.Value > 90000,
+                "Auto first source is measured once while final source crosses several low-speed windows");
+            Check(prepared.Source == UpdateChannel.GitHub && prepared.PackageSha256 == Hash(package)
+                && bothSlow.Progress.SwitchingSources.Count == 1,
+                "two slow verified sources still produce a complete prepared package using the final source");
+            bothSlow.Client.CleanupPrepared(prepared);
+            bothSlow.CheckClean("two slow source attempts leave no abandoned partials after cleanup");
         }
 
         private static void ChannelDownloadTests()
@@ -860,7 +1034,7 @@ namespace WechatMentions
             try
             {
                 Check(ReleaseVersion >= new Version(0, 6, 0, 0), "fixture supports the current release format");
-                MetadataTests(); ChannelMetadataTests(); PackageTests(); DownloadTests(); ChannelDownloadTests();
+                MetadataTests(); ChannelMetadataTests(); NetworkRouteTests(); PackageTests(); DownloadTests(); ChannelDownloadTests();
                 Console.WriteLine("UpdateDownload: " + assertions + " assertions passed (synthetic offline fixtures).");
                 return 0;
             }

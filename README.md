@@ -2,7 +2,7 @@
 
 Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系人，并备份文件与照片。
 
-**当前版本：0.8.0｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
+**当前版本：0.8.1｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
 
 ## 功能
 
@@ -29,9 +29,11 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 
 **0.5.3 及更早版本首次升级需手动下载**：从旧版工具的托盘菜单选择“退出”，完整解压新版后运行。已有设置、手动标记和备份可以继续使用。
 
-主界面和托盘提供“检查更新”。0.8.0 支持“自动 / GitHub / Gitee”：自动选取成功检查到的最高正式版本，同版本优先 Gitee；固定来源不会自动换源。默认自动检查频率保持不变，可关闭、稍后处理或跳过版本。下载可取消，安装前会等待后台任务结束。详见 [在线更新](docs/online-updates.md)。
+主界面和托盘提供“检查更新”。0.8.0 起支持“自动 / GitHub / Gitee”：自动选取成功检查到的最高正式版本，同版本优先 Gitee；固定来源不会自动换源。默认自动检查频率保持不变，可关闭、稍后处理或跳过版本。下载可取消，安装前会等待后台任务结束。详见 [在线更新](docs/online-updates.md)。
 
-0.6.0、0.7.0、0.7.1 的在线更新仍只使用 GitHub；先升级到 0.8.0 才能选择来源。也可从 Gitee 手动下载完整便携包完成首次升级。
+0.8.1 对 Gitee 官方站点、API 和 foruda 资产服务优先直连，连接不可用时才尝试系统代理；GitHub 继续使用系统代理。程序不会修改 Windows 代理设置，使用现有更新渠道选择即可。
+
+0.6.0、0.7.0、0.7.1 的在线更新仍只使用 GitHub；升级到 0.8 系列后才能选择来源。也可从 Gitee 手动下载完整便携包完成首次升级。**0.8.0 公开发布后因慢速下载策略问题转为预发布，推荐使用修订版 0.8.1。**
 
 仅覆盖本机保存且可读取的历史。已过期且本机无副本的附件无法恢复；缩略图不算完整照片备份。沟通助手的新消息和回复状态需点击“刷新统计”更新，无法确认的记录会提示“需核实”。目前只支持上述微信版本。
 
@@ -58,13 +60,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 构建成功后得到：
 
 ```text
-dist/WechatMentions-0.8.0/                 # 可直接运行的完整程序目录
-dist/WechatMentions-0.8.0-win-x64.zip      # 可分发的便携包
-dist/WechatMentions-0.8.0-win-x64.zip.sha256
+dist/WechatMentions-0.8.1/                 # 可直接运行的完整程序目录
+dist/WechatMentions-0.8.1-win-x64.zip      # 可分发的便携包
+dist/WechatMentions-0.8.1-win-x64.zip.sha256
 ```
 
 ## 隐私与第三方组件
 
 消息和附件在本机处理。更新功能仅访问 GitHub / Gitee 上固定的 `yinzhipeng123/wechat-mentions` 仓库及其发行资产，不上传微信数据。主窗口底部提供 TeamBotGo 官网入口，仅在点击或按 Enter 后由系统浏览器访问，不会自动打开。发布的源码与便携包不包含个人微信账号、聊天记录、备份文件或本机配置。运行时设置与临时读取文件位于 `%LOCALAPPDATA%\WechatMentions`，备份文件与收发清单位于所选备份目录；清理方式见 [使用说明](docs/usage.md#数据处理与移除)。
 
-本项目是独立第三方工具，与腾讯或微信官方无关联。桌面宠物为原创程序绘制，无需下载美术素材。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [发布记录](docs/releases/v0.8.0.md)。
+本项目是独立第三方工具，与腾讯或微信官方无关联。桌面宠物为原创程序绘制，无需下载美术素材。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [发布记录](docs/releases/v0.8.1.md)。
