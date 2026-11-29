@@ -32,6 +32,9 @@ __pycache__/
 settings.ini
 reply-state.json
 backup-settings.json
+update-settings.json
+pet-settings.json
+pet-state.json
 *.partial
 data-root.txt
 /work/

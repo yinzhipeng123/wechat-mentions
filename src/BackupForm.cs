@@ -84,10 +84,10 @@ namespace WechatMentions
             AccessibleName = "文件与照片备份面板";
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Microsoft YaHei UI", 10F);
-            titleFont = new Font(Font.FontFamily, 18F, FontStyle.Bold);
-            BackColor = Color.FromArgb(246, 248, 246);
-            ForeColor = Color.FromArgb(27, 43, 39);
+            Font = WechatTheme.BodyFont();
+            titleFont = WechatTheme.TitleFont();
+            BackColor = WechatTheme.Page;
+            ForeColor = WechatTheme.PrimaryText;
             ClientSize = new Size(1280, 850);
             MinimumSize = new Size(960, 600);
             StartPosition = FormStartPosition.CenterScreen;
@@ -97,7 +97,7 @@ namespace WechatMentions
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(layout);
-            layout.Controls.Add(new Label { Text = "文件与照片备份", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
+            layout.Controls.Add(new CatTitleLabel { Text = "文件与照片备份", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
 
             controlSplit = Split("控制区与清单分隔条，上下拖动调整高度", new Size(1200, 720), 340);
             controlSplit.FixedPanel = FixedPanel.Panel1;
@@ -140,11 +140,12 @@ namespace WechatMentions
             period.Controls.Add(interval);
             period.Controls.Add(Caption("秒（每轮结束后计时）"));
             applySettings = Button("保存设置", "保存备份设置", 100);
+            ((RoundedButton)applySettings).Primary = true;
             applySettings.Click += delegate { Track(SaveConfiguration(false)); };
             period.Controls.Add(applySettings);
             fields.Controls.Add(period, 0, 1);
             fields.Controls.Add(new Label { Text = "收发都备份，含私聊和群聊；仅在本工具运行且启用时持续处理。", Dock = DockStyle.Fill,
-                AutoSize = true, Margin = new Padding(3, 4, 3, 4), ForeColor = Color.FromArgb(102, 116, 111) }, 0, 2);
+                AutoSize = true, Margin = new Padding(3, 4, 3, 4), ForeColor = WechatTheme.MutedText }, 0, 2);
             configuration.Controls.Add(fields, 0, 0);
             var accountPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2,
                 Padding = new Padding(8, 0, 0, 0), Margin = Padding.Empty };
@@ -158,12 +159,12 @@ namespace WechatMentions
             configuration.Controls.Add(accountPanel, 1, 0);
             controlLayout.Controls.Add(configuration, 0, 0);
 
-            var statePanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 6, 0, 6) };
+            var statePanel = new RoundedTableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 6, 0, 6), Padding = new Padding(10, 8, 10, 8), BackColor = WechatTheme.CardSoft };
             statePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             statePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             statePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             runningState = new Label { Dock = DockStyle.Fill, AutoSize = true, Text = initial.LoadError ?? "备份尚未启用。选择账号后点击“启用备份”。" };
-            accountStates = new TextBox { Dock = DockStyle.Fill, Height = 56, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = BackColor, AccessibleName = "各账号备份进度" };
+            accountStates = new TextBox { Dock = DockStyle.Fill, Height = 56, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = WechatTheme.CardSoft, AccessibleName = "各账号备份进度" };
             statePanel.Controls.Add(runningState, 0, 0);
             statePanel.Controls.Add(accountStates, 0, 1);
             controlLayout.Controls.Add(statePanel, 0, 1);
@@ -223,6 +224,7 @@ namespace WechatMentions
                 BackgroundColor = Color.White, BorderStyle = BorderStyle.None, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None,
                 AccessibleName = "文件与照片收发清单", AutoGenerateColumns = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 ShowCellToolTips = true };
+            WechatTheme.ApplyGrid(grid, Font, Font);
             grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
             grid.RowTemplate.Height = 32;
             string[] columns = { "账号", "会话", "发送人", "接收人或群", "方向", "消息时间", "原始名称", "类别", "副本质量", "备份状态" };
@@ -244,14 +246,14 @@ namespace WechatMentions
             clearColumns.Click += delegate { grid.ClearColumnFilters(); ApplyColumnFilters(); };
             footer.Controls.Add(clearColumns);
             footer.Controls.Add(new Label { Text = "列标题下输入文字筛选，多列同时满足", AutoSize = true,
-                ForeColor = Color.FromArgb(102, 116, 111), Margin = new Padding(8, 7, 3, 4) });
+                ForeColor = WechatTheme.MutedText, Margin = new Padding(8, 7, 3, 4) });
             results.Controls.Add(footer, 0, 1);
             var details = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Padding = new Padding(0, 4, 0, 0) };
             details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             details.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             details.Controls.Add(new Label { Text = "选中记录详情（拖动上方分隔条调整高度）", Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(3, 0, 3, 4) }, 0, 0);
-            detail = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "选中备份详情" };
+            detail = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "选中备份详情", BackColor = WechatTheme.Input, ForeColor = WechatTheme.PrimaryText };
             details.Controls.Add(detail, 0, 1);
             detailSplit.Panel2.Controls.Add(details);
             grid.FiltersChanged += delegate {
@@ -282,7 +284,7 @@ namespace WechatMentions
         {
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = size,
                 SplitterWidth = 8, SplitterDistance = distance, Panel1MinSize = 64, Panel2MinSize = 64,
-                AccessibleName = accessible, BackColor = Color.FromArgb(207, 218, 211), Margin = Padding.Empty };
+                AccessibleName = accessible, BackColor = WechatTheme.Border, Margin = Padding.Empty };
             split.Panel1.BackColor = split.Panel2.BackColor = BackColor;
             return split;
         }
@@ -344,7 +346,7 @@ namespace WechatMentions
         }
         private static Label Caption(string text) { return new Label { Text = text, AutoSize = true, Margin = new Padding(3, 7, 6, 0) }; }
         private static Button Button(string text, string accessible, int width)
-        { return new Button { Text = text, AccessibleName = accessible, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        { return new RoundedButton { Text = text, AccessibleName = accessible, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(width, 34), Padding = new Padding(10, 4, 10, 4), FlatStyle = FlatStyle.Flat, Margin = new Padding(3, 2, 7, 4) }; }
         private static ComboBox Combo(string name, int width) { return new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = name, Width = width, Margin = new Padding(3, 2, 6, 5) }; }
         private static DateTimePicker Date(string name) { return new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", ShowCheckBox = true, Checked = false, AccessibleName = name, Width = 145, Margin = new Padding(3, 2, 6, 5) }; }

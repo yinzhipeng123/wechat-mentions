@@ -129,28 +129,92 @@ namespace WechatMentions
 
         public static Task<AccountCatalog> ListAccountsAsync()
         {
-            return Task.Run(() => {
-                ReaderSource source = Detect(false);
-                JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024 };
-                using (Process process = new Process { StartInfo = StartInfo() })
+            return ListAccountsAsync(CancellationToken.None);
+        }
+
+        public static Task<AccountCatalog> ListAccountsAsync(CancellationToken cancellation)
+        { return ListAccountsAsync(cancellation, () => Detect(false), StartInfo); }
+
+        internal static async Task<AccountCatalog> ListAccountsAsync(CancellationToken cancellation,
+            Func<ReaderSource> sourceProvider, Func<ProcessStartInfo> startProvider)
+        {
+            using (await ReaderCoordinator.Shared.EnterAsync(true, cancellation))
+            {
+                try
                 {
-                    process.Start();
-                    process.ErrorDataReceived += delegate { };
-                    process.BeginErrorReadLine();
-                    process.StandardInput.WriteLine(json.Serialize(new { action = "accounts", root = source.Root }));
-                    process.StandardInput.Close();
-                    string output = process.StandardOutput.ReadToEnd();
-                    process.WaitForExit();
-                    WorkerEvent response = json.Deserialize<WorkerEvent>(output);
-                    if (process.ExitCode != 0 || response == null || response.type != "accounts" || response.accounts == null)
-                        throw new ReaderException(response == null ? "ACCOUNT_UNKNOWN" : response.code ?? "ACCOUNT_UNKNOWN");
-                    var options = response.accounts.Select(item => new AccountOption { Id = item.id, Label = item.label, Folder = item.folder }).ToList();
-                    if (options.Count == 0) throw new ReaderException("NO_LOCAL_ACCOUNTS");
-                    if (options.Any(item => String.IsNullOrEmpty(item.Id) || String.IsNullOrEmpty(item.Folder)) || options.Select(item => item.Id).Distinct().Count() != options.Count)
-                        throw new ReaderException("ACCOUNT_SOURCE_AMBIGUOUS");
-                    return new AccountCatalog { Accounts = options, DefaultAccountId = response.defaultAccountId };
+                    AccountCatalog catalog = await Task.Run(() => ReadAccounts(cancellation, sourceProvider, startProvider));
+                    cancellation.ThrowIfCancellationRequested();
+                    return catalog;
                 }
-            });
+                catch (Exception)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    throw;
+                }
+            }
+        }
+
+        private static AccountCatalog ReadAccounts(CancellationToken cancellation,
+            Func<ReaderSource> sourceProvider, Func<ProcessStartInfo> startProvider)
+        {
+                cancellation.ThrowIfCancellationRequested();
+                ReaderSource source = sourceProvider();
+                JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024 };
+                using (Process process = new Process { StartInfo = startProvider() })
+                {
+                    object guard = new object();
+                    bool started = false;
+                    CancellationTokenRegistration registration = cancellation.Register(delegate {
+                        lock (guard) { if (started) CloseWorkerInput(process); }
+                    });
+                    AccountCatalog result;
+                    try
+                    {
+                        lock (guard)
+                        {
+                            cancellation.ThrowIfCancellationRequested();
+                            process.Start();
+                            started = true;
+                            process.ErrorDataReceived += delegate { };
+                            process.BeginErrorReadLine();
+                            process.StandardInput.WriteLine(json.Serialize(new { action = "accounts", root = source.Root }));
+                            process.StandardInput.Flush();
+                        }
+                        string output = ReadAccountLine(process.StandardOutput);
+                        cancellation.ThrowIfCancellationRequested();
+                        WorkerEvent response = json.Deserialize<WorkerEvent>(output);
+                        if (response == null || response.type != "accounts" || response.accounts == null)
+                            throw new ReaderException(response == null ? "ACCOUNT_UNKNOWN" : response.code ?? "ACCOUNT_UNKNOWN");
+                        var options = response.accounts.Select(item => new AccountOption { Id = item.id, Label = item.label, Folder = item.folder }).ToList();
+                        if (options.Count == 0) throw new ReaderException("NO_LOCAL_ACCOUNTS");
+                        if (options.Any(item => String.IsNullOrEmpty(item.Id) || String.IsNullOrEmpty(item.Folder)) || options.Select(item => item.Id).Distinct().Count() != options.Count)
+                            throw new ReaderException("ACCOUNT_SOURCE_AMBIGUOUS");
+                        result = new AccountCatalog { Accounts = options, DefaultAccountId = response.defaultAccountId };
+                    }
+                    finally
+                    {
+                        registration.Dispose();
+                        lock (guard) { if (started) CloseWorkerInput(process); }
+                        // Discovery is short metadata work. Even if cancellation
+                        // arrives after it starts, wait for its actual process exit.
+                        if (started) WaitForWorkerCleanup(process);
+                    }
+                    cancellation.ThrowIfCancellationRequested();
+                    if (process.ExitCode != 0) throw new ReaderException("ACCOUNT_UNKNOWN");
+                    return result;
+                }
+        }
+
+        private static string ReadAccountLine(StreamReader output)
+        {
+            StringBuilder line = new StringBuilder();
+            int character;
+            while ((character = output.Read()) >= 0 && character != '\n')
+            {
+                if (line.Length >= 1024 * 1024) throw new ReaderException("ACCOUNT_UNKNOWN");
+                if (character != '\r') line.Append((char)character);
+            }
+            return line.ToString();
         }
 
         internal static ProcessStartInfo StartInfo()

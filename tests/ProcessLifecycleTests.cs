@@ -27,10 +27,14 @@ namespace WechatMentions
             Directory.CreateDirectory(root);
             try
             {
-                foreach (string readerKind in new[] { "history", "backup", "communication" })
+                foreach (string readerKind in new[] { "history", "backup", "communication", "accounts" })
                     foreach (string mode in new[] { "malformed", "stdin-closed", "cancel" })
                         RunCase(root, readerKind, mode);
+                RunCase(root, "accounts", "account-success");
+                RunCase(root, "accounts", "account-late-cancel");
                 TestStartFailure();
+                TestQueuedAccountCancellation();
+                TestInstanceMutexOwnership();
                 Console.WriteLine("PASS: " + assertions + " process lifecycle assertions (synthetic helpers only).");
                 return 0;
             }
@@ -54,6 +58,11 @@ namespace WechatMentions
                 {
                     Console.ReadLine();
                     if (mode == "malformed") { Console.WriteLine("{synthetic malformed JSON"); Console.Out.Flush(); }
+                    if (mode == "account-success" || mode == "account-late-cancel")
+                    {
+                        Console.WriteLine("{\"type\":\"accounts\",\"accounts\":[{\"id\":\"synthetic-account\",\"label\":\"synthetic-label\",\"folder\":\"synthetic-folder\"}],\"defaultAccountId\":\"synthetic-account\"}");
+                        Console.Out.Flush();
+                    }
                     File.WriteAllText(Path.Combine(directory, "started"), "ready");
                     Console.ReadLine(); // cancellation command or parent EOF
                     File.WriteAllText(Path.Combine(directory, "cancel-observed"), "cancelled");
@@ -98,7 +107,16 @@ namespace WechatMentions
             Task work;
             Action cancel;
             IDisposable owner;
-            if (readerKind == "backup")
+            if (readerKind == "accounts")
+            {
+                CancellationTokenSource cancellation = new CancellationTokenSource();
+                owner = cancellation;
+                cancel = cancellation.Cancel;
+                work = HistoryWorker.ListAccountsAsync(cancellation.Token, () => new ReaderSource {
+                    Root = mode == "stdin-closed" ? new string('x', 4 * 1024 * 1024) : "synthetic-unused-root"
+                }, factory);
+            }
+            else if (readerKind == "backup")
             {
                 BackupWorker worker = new BackupWorker(factory);
                 owner = worker;
@@ -133,12 +151,17 @@ namespace WechatMentions
             {
                 if (mode == "cancel") { WaitFile(Path.Combine(directory, "started")); cancel(); }
                 WaitFile(Path.Combine(directory, "cancel-observed"));
+                if (mode == "account-late-cancel") cancel();
                 Task<IDisposable> next = ReaderCoordinator.Shared.EnterAsync(true, CancellationToken.None);
                 Check(!next.IsCompleted, "lease retained while old helper is still cleaning up");
                 Check(!work.IsCompleted, "caller waits until helper cleanup completes");
                 File.WriteAllText(Path.Combine(directory, "allow-exit"), "release");
                 try { Check(work.Wait(7000), "old worker terminates after cooperative cleanup"); }
                 catch (AggregateException) { Check(work.IsCompleted, "expected protocol/cancellation error observed after cleanup"); }
+                if (mode == "account-success") Check(((Task<AccountCatalog>)work).Result.Accounts[0].Id == "synthetic-account",
+                    "account discovery returns validated result after successful cleanup");
+                if (readerKind == "accounts" && (mode == "cancel" || mode == "account-late-cancel"))
+                    Check(work.IsCanceled, "cancelled discovery rejects late result with cancellation status");
                 Check(next.Wait(2000), "next reader obtains lease only after cleanup");
                 next.Result.Dispose();
                 Check(File.Exists(Path.Combine(directory, "cleanup-finished")), "helper finally completed");
@@ -170,6 +193,68 @@ namespace WechatMentions
                 Task<IDisposable> next = ReaderCoordinator.Shared.EnterAsync(true, CancellationToken.None);
                 Check(next.IsCompleted, "launch failure releases lease without unstarted-process wait");
                 next.Result.Dispose();
+            }
+        }
+
+        private static void TestQueuedAccountCancellation()
+        {
+            bool sourceRead = false;
+            using (IDisposable lease = ReaderCoordinator.Shared.EnterAsync(true, CancellationToken.None).Result)
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            {
+                Task<AccountCatalog> waiting = HistoryWorker.ListAccountsAsync(cancellation.Token,
+                    delegate { sourceRead = true; return new ReaderSource(); },
+                    delegate { throw new Exception("A queued cancelled discovery must not start a process."); });
+                Check(!waiting.IsCompleted, "account discovery waits behind active reader");
+                cancellation.Cancel();
+                try { waiting.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+                Check(waiting.IsCanceled && !sourceRead, "queued cancelled account discovery never reads local source");
+            }
+            Task<IDisposable> next = ReaderCoordinator.Shared.EnterAsync(true, CancellationToken.None);
+            Check(next.IsCompleted, "cancelled account waiter does not retain next coordinator lease");
+            next.Result.Dispose();
+        }
+
+        private static void TestInstanceMutexOwnership()
+        {
+            string name = @"Local\WechatSyntheticInstance-" + Guid.NewGuid().ToString("N");
+            using (Mutex retainedHelperHandle = new Mutex(false, name))
+            using (Mutex applicationHandle = new Mutex(false, name))
+            {
+                Check(Program.TryAcquireInstanceMutex(applicationHandle),
+                    "restart acquires an unowned mutex while updater still retains a handle");
+                applicationHandle.ReleaseMutex();
+
+                using (ManualResetEvent ownerReady = new ManualResetEvent(false))
+                using (ManualResetEvent releaseOwner = new ManualResetEvent(false))
+                {
+                    Task owner = Task.Run(delegate {
+                        using (Mutex owned = new Mutex(false, name))
+                        {
+                            owned.WaitOne();
+                            ownerReady.Set();
+                            try { releaseOwner.WaitOne(); }
+                            finally { owned.ReleaseMutex(); }
+                        }
+                    });
+                    try
+                    {
+                        Check(ownerReady.WaitOne(5000), "synthetic existing instance acquired mutex");
+                        Check(!Program.TryAcquireInstanceMutex(applicationHandle),
+                            "another live owner prevents duplicate application startup");
+                    }
+                    finally { releaseOwner.Set(); owner.GetAwaiter().GetResult(); }
+                }
+
+                Thread abandonedOwner = new Thread(delegate() {
+                    using (Mutex owned = new Mutex(false, name)) owned.WaitOne();
+                    // Exit while owning the mutex, like an interrupted process.
+                });
+                abandonedOwner.Start();
+                Check(abandonedOwner.Join(5000), "synthetic interrupted owner terminated");
+                Check(Program.TryAcquireInstanceMutex(applicationHandle),
+                    "abandoned mutex grants ownership to a new application instance");
+                applicationHandle.ReleaseMutex();
             }
         }
     }

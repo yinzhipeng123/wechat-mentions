@@ -8,16 +8,16 @@ namespace WechatMentions
 {
     internal sealed class HistoryForm : Form
     {
-        private static readonly Color Ink = Color.FromArgb(27, 43, 39);
-        private static readonly Color Muted = Color.FromArgb(102, 116, 111);
-        private static readonly Color Green = Color.FromArgb(22, 111, 87);
+        private static readonly Color Ink = WechatTheme.PrimaryText;
+        private static readonly Color Muted = WechatTheme.MutedText;
+        private static readonly Color Green = WechatTheme.Primary;
         private readonly Label statusHeadline;
         private readonly Label statusDetail;
         private readonly Label versionValue;
         private readonly Label coverageValue;
         private readonly Label lastSuccessValue;
         private readonly Label stateCaption;
-        private readonly Panel statusCard;
+        private readonly RoundedPanel statusCard;
         private readonly Button refreshButton;
         private readonly Button cancelButton;
         private readonly ComboBox accounts;
@@ -45,6 +45,7 @@ namespace WechatMentions
         public event EventHandler AccountSelectionChanged;
         public event EventHandler BackupRequested;
         public event EventHandler CommunicationRequested;
+        public event EventHandler UpdateRequested;
         public event EventHandler<ReplyMarkEventArgs> ReplyMarkRequested;
         public int SelectionGeneration { get; set; }
         public bool AllowClose { get; set; }
@@ -73,17 +74,17 @@ namespace WechatMentions
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            titleFont = new Font("Microsoft YaHei UI", 18F, FontStyle.Bold, GraphicsUnit.Point);
-            headingFont = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold, GraphicsUnit.Point);
-            smallFont = new Font("Microsoft YaHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
-            bodyFont = new Font("Microsoft YaHei UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
+            titleFont = WechatTheme.TitleFont();
+            headingFont = WechatTheme.HeadingFont();
+            smallFont = WechatTheme.SmallFont();
+            bodyFont = WechatTheme.BodyFont();
             Font = bodyFont;
             Text = "@我的历史消息";
             AccessibleName = "@我的历史消息面板";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1220, 800);
             MinimumSize = new Size(1050, 730);
-            BackColor = Color.FromArgb(246, 248, 246);
+            BackColor = WechatTheme.Page;
             ForeColor = Ink;
             KeyPreview = true;
 
@@ -105,7 +106,7 @@ namespace WechatMentions
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
             Panel heading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            Label title = MakeLabel("@我的历史消息", titleFont, Ink);
+            Label title = new CatTitleLabel { Text = "@我的历史消息", Font = titleFont, ForeColor = Ink, Margin = Padding.Empty };
             title.Dock = DockStyle.Top;
             title.Height = 33;
             Label subtitle = MakeLabel("个人微信 · 本机处理 · 默认仅显示直接 @我", bodyFont, Muted);
@@ -129,12 +130,12 @@ namespace WechatMentions
             header.Controls.Add(accountPanel, 1, 0);
             root.Controls.Add(header, 0, 0);
 
-            statusCard = new Panel
+            statusCard = new RoundedPanel
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 10),
                 Padding = new Padding(16, 12, 16, 10),
-                BackColor = Color.FromArgb(255, 248, 229)
+                BackColor = WechatTheme.Warning
             };
             TableLayoutPanel cardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
             cardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -142,22 +143,22 @@ namespace WechatMentions
             cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));
             cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             cardLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            stateCaption = MakeLabel("数据状态 · 未读取", smallFont, Color.FromArgb(132, 93, 20));
+            stateCaption = MakeLabel("数据状态 · 未读取", smallFont, WechatTheme.WarningText);
             stateCaption.Dock = DockStyle.Fill;
             statusHeadline = MakeLabel("准备读取历史提及", headingFont, Ink);
             statusHeadline.Dock = DockStyle.Fill;
             statusDetail = MakeLabel("点击读取历史，查看当前可验证范围内的提及消息。未读取不等于没有消息。", bodyFont, Muted);
             statusDetail.Dock = DockStyle.Fill;
             statusDetail.AutoEllipsis = false;
-            refreshButton = new Button
+            refreshButton = new RoundedButton
             {
                 Text = "读取历史",
                 Width = 112,
                 Height = 37,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Primary = true,
                 BackColor = Green,
                 ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(10, 10, 0, 0),
                 AccessibleName = "读取或刷新历史提及"
@@ -185,7 +186,7 @@ namespace WechatMentions
             statusCard.Controls.Add(cardLayout);
             root.Controls.Add(statusCard, 0, 1);
 
-            TableLayoutPanel facts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 8), BackColor = Color.White, Padding = new Padding(14, 6, 12, 5) };
+            TableLayoutPanel facts = new RoundedTableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 8), BackColor = WechatTheme.Card, Padding = new Padding(14, 6, 12, 5) };
             facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 21));
             facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             facts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
@@ -229,7 +230,7 @@ namespace WechatMentions
             filters.Controls.Add(everyone, 4, 1);
             root.Controls.Add(filters, 0, 3);
 
-            TableLayoutPanel results = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 0, 8), BackColor = Color.White };
+            TableLayoutPanel results = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 0, 8), BackColor = WechatTheme.Card };
             results.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
             results.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             results.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
@@ -263,14 +264,14 @@ namespace WechatMentions
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = Color.White,
                 BorderStyle = BorderStyle.None, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
                 ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-                GridColor = Color.FromArgb(232, 237, 234), EnableHeadersVisualStyles = false,
+                GridColor = WechatTheme.GridLine, EnableHeadersVisualStyles = false,
                 Margin = Padding.Empty, AccessibleName = "历史提及消息列表",
                 ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText
             };
-            grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(237, 244, 240), ForeColor = Ink, Font = smallFont, Padding = new Padding(5, 0, 5, 0) };
+            WechatTheme.ApplyGrid(grid, smallFont, bodyFont);
             grid.ColumnHeadersHeight = 30;
             grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-            grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.White, ForeColor = Ink, SelectionBackColor = Color.FromArgb(222, 239, 229), SelectionForeColor = Ink, Font = bodyFont, Padding = new Padding(5, 2, 5, 2) };
+            grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = WechatTheme.Card, ForeColor = Ink, SelectionBackColor = WechatTheme.Selection, SelectionForeColor = Ink, Font = bodyFont, Padding = new Padding(5, 2, 5, 2) };
             grid.RowTemplate.Height = 32;
             AddColumn("group", "群聊", 21, 90);
             AddColumn("sender", "发送人", 15, 70);
@@ -308,7 +309,7 @@ namespace WechatMentions
             undoReplyButton.Click += delegate { RequestReplyMark(false); };
             replyActions.Controls.Add(markReplyButton);
             replyActions.Controls.Add(undoReplyButton);
-            selectedBody = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(248, 250, 248), ForeColor = Ink, Font = bodyFont, AccessibleName = "选中消息的完整正文" };
+            selectedBody = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = WechatTheme.Input, ForeColor = Ink, Font = bodyFont, AccessibleName = "选中消息的完整正文" };
             detail.Controls.Add(selectedBody);
             detail.Controls.Add(replyDetail);
             detail.Controls.Add(detailLabel);
@@ -337,13 +338,21 @@ namespace WechatMentions
             communicationButton.Margin = new Padding(6, 3, 0, 3);
             communicationButton.AccessibleName = "沟通助手";
             communicationButton.Click += delegate { EventHandler handler = CommunicationRequested; if (handler != null) handler(this, EventArgs.Empty); };
-            Label footer = MakeLabel("拖动悬浮按钮调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
+            Button updateButton = MakeButton("检查更新");
+            updateButton.AutoSize = true;
+            updateButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            updateButton.Padding = new Padding(12, 5, 12, 5);
+            updateButton.Margin = new Padding(6, 3, 0, 3);
+            updateButton.AccessibleName = "检查更新";
+            updateButton.Click += delegate { EventHandler handler = UpdateRequested; if (handler != null) handler(this, EventArgs.Empty); };
+            Label footer = MakeLabel("拖动桌面宠物调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
             footer.Dock = DockStyle.Fill;
             footer.TextAlign = ContentAlignment.MiddleLeft;
             footer.AutoSize = true;
             footerPanel.Controls.Add(footer, 0, 0);
             footerActions.Controls.Add(backupButton);
             footerActions.Controls.Add(communicationButton);
+            footerActions.Controls.Add(updateButton);
             footerPanel.Controls.Add(footerActions, 1, 0);
             root.Controls.Add(footerPanel, 0, 5);
             UiCopy.AttachTextControls(this);
@@ -514,7 +523,7 @@ namespace WechatMentions
             refreshButton.Enabled = !isReading;
             cancelButton.Visible = isReading;
             if (!isReading) { cancelButton.Text = "取消读取"; cancelButton.Enabled = true; }
-            statusCard.BackColor = isReading || state == "ready" ? Color.FromArgb(230, 244, 238) : Color.FromArgb(255, 248, 229);
+            statusCard.BackColor = isReading || state == "ready" ? WechatTheme.CardSoft : WechatTheme.Warning;
             UpdateResultCaption();
         }
 
@@ -698,9 +707,8 @@ namespace WechatMentions
 
         private Button MakeButton(string text)
         {
-            Button button = new Button { Text = text, BackColor = Color.White, ForeColor = Green, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new Padding(3), AutoSize = false };
-            button.FlatAppearance.BorderColor = Color.FromArgb(204, 219, 210);
-            button.FlatAppearance.BorderSize = 1;
+            Button button = new RoundedButton { Text = text, BackColor = WechatTheme.Card, ForeColor = Green, Margin = new Padding(3), AutoSize = false };
+            WechatTheme.ApplyButton(button, false);
             return button;
         }
 

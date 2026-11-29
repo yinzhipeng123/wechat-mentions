@@ -61,10 +61,10 @@ namespace WechatMentions
             AccessibleName = "沟通助手面板";
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Microsoft YaHei UI", 10F);
-            titleFont = new Font(Font.FontFamily, 18F, FontStyle.Bold);
-            BackColor = Color.FromArgb(246, 248, 246);
-            ForeColor = Color.FromArgb(27, 43, 39);
+            Font = WechatTheme.BodyFont();
+            titleFont = WechatTheme.TitleFont();
+            BackColor = WechatTheme.Page;
+            ForeColor = WechatTheme.PrimaryText;
             ClientSize = new Size(1160, 740);
             MinimumSize = new Size(780, 490);
             StartPosition = FormStartPosition.CenterScreen;
@@ -75,17 +75,17 @@ namespace WechatMentions
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
-            root.Controls.Add(new Label { Text = "沟通助手", AutoSize = true, Font = titleFont, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
+            root.Controls.Add(new CatTitleLabel { Text = "沟通助手", AutoSize = true, Font = titleFont, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
 
             split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1100, 650),
                 FixedPanel = FixedPanel.Panel1, SplitterWidth = 8, SplitterDistance = 210, Panel1MinSize = 64, Panel2MinSize = 80,
-                BackColor = Color.FromArgb(207, 218, 211), Margin = Padding.Empty, AccessibleName = "统计信息与联系人列表分隔条" };
+                BackColor = WechatTheme.Border, Margin = Padding.Empty, AccessibleName = "统计信息与联系人列表分隔条" };
             split.Panel1.BackColor = split.Panel2.BackColor = BackColor;
             root.Controls.Add(split, 0, 1);
             var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, AccessibleName = "沟通统计设置，可滚动查看" };
             split.Panel1.Controls.Add(viewport);
-            controlLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1, RowCount = 6, Padding = new Padding(0, 0, 6, 6), Margin = Padding.Empty };
+            controlLayout = new RoundedTableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1, RowCount = 6, Padding = new Padding(10, 8, 10, 8), Margin = Padding.Empty };
             controlLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (int index = 0; index < 6; index++) controlLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             viewport.Controls.Add(controlLayout);
@@ -107,6 +107,7 @@ namespace WechatMentions
             stateFilter.SelectedIndexChanged += delegate { if (!updating) ApplyFilters(true); };
             filters.Controls.Add(stateFilter);
             refresh = MakeButton("读取统计", "读取或刷新沟通统计", 105);
+            ((RoundedButton)refresh).Primary = true;
             refresh.Click += delegate { TrackRead(); };
             cancel = MakeButton("取消读取", "取消沟通统计读取", 100);
             cancel.Enabled = false;
@@ -135,6 +136,9 @@ namespace WechatMentions
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
                 AccessibleName = "私聊待回复联系人列表", Margin = new Padding(3, 4, 3, 3),
                 ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText };
+            WechatTheme.ApplyGrid(grid, Font, Font);
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            grid.BorderStyle = BorderStyle.None;
             grid.RowTemplate.Height = 28;
             string[] titles = { "排名", "联系人", "本轮等待开始（本机）", "对方最近来信（本机）", "未回复时长" };
             float[] weights = { 7, 23, 23, 23, 24 };
@@ -189,7 +193,7 @@ namespace WechatMentions
         private static Label TextLabel(string text, string accessible)
         { return new Label { Text = text, AutoSize = true, Dock = DockStyle.Fill, AccessibleName = accessible, Margin = new Padding(3, 3, 3, 4) }; }
         private static Button MakeButton(string text, string accessible, int width)
-        { return new Button { Text = text, AccessibleName = accessible, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        { return new RoundedButton { Text = text, AccessibleName = accessible, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(width, 34), Padding = new Padding(10, 4, 10, 4), Margin = new Padding(3, 2, 7, 4), FlatStyle = FlatStyle.Flat }; }
 
         public void SetLocalAccounts(IEnumerable<AccountOption> values)

@@ -218,6 +218,7 @@ namespace WechatMentions
             dialog.AutoScaleDimensions = new SizeF(96, 96);
             dialog.AutoScaleMode = AutoScaleMode.Dpi;
             dialog.Font = owner.Font;
+            WechatTheme.ApplyForm(dialog);
             dialog.ClientSize = new Size(680, 360);
             dialog.MinimumSize = new Size(360, 240);
             dialog.StartPosition = FormStartPosition.CenterParent;
@@ -231,15 +232,15 @@ namespace WechatMentions
             layout.Controls.Add(new Label { Text = "拖动选择需要的文字，按 Ctrl+C 复制；Ctrl+A 全选。", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 8) }, 0, 0);
             var box = new TextBox { Name = "selectableText", AccessibleName = "可选择的完整文字", ReadOnly = true,
                 Multiline = true, WordWrap = false, ScrollBars = ScrollBars.Both, Dock = DockStyle.Fill,
-                Text = text ?? "", HideSelection = false };
+                Text = text ?? "", HideSelection = false, BackColor = WechatTheme.Card, ForeColor = WechatTheme.PrimaryText };
             AttachReadOnlyText(box, writer, reportError);
             layout.Controls.Add(box, 0, 1);
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
-            var copySelection = new Button { Name = "copySelection", Text = "复制所选", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
+            var copySelection = new RoundedButton { Name = "copySelection", Text = "复制所选", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
             copySelection.Click += delegate { TryCopy(dialog, box.SelectedText, writer, reportError); };
-            var copyAll = new Button { Name = "copyAll", Text = "复制全部", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
+            var copyAll = new RoundedButton { Name = "copyAll", Text = "复制全部", AutoSize = true, Padding = new Padding(8, 4, 8, 4), Primary = true };
             copyAll.Click += delegate { TryCopy(dialog, box.Text, writer, reportError); };
-            var close = new Button { Name = "close", Text = "关闭", AutoSize = true, Padding = new Padding(8, 4, 8, 4), DialogResult = DialogResult.Cancel };
+            var close = new RoundedButton { Name = "close", Text = "关闭", AutoSize = true, Padding = new Padding(8, 4, 8, 4), DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(copySelection); buttons.Controls.Add(copyAll); buttons.Controls.Add(close);
             layout.Controls.Add(buttons, 0, 2);
             dialog.Controls.Add(layout);
