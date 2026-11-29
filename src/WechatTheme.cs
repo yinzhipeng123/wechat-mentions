@@ -97,7 +97,7 @@ namespace WechatMentions
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.TranslateTransform(1F, Math.Max(0, (ClientSize.Height - size) / 2F));
             e.Graphics.ScaleTransform(size / 32F, size / 32F);
-            Color ink = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(39, 49, 47);
+            Color ink = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(164, 151, 124);
             using (SolidBrush disc = new SolidBrush(SystemInformation.HighContrast ? SystemColors.Window : WechatTheme.CardSoft))
             using (SolidBrush cat = new SolidBrush(ink))
             using (SolidBrush cream = new SolidBrush(Color.FromArgb(250, 238, 209)))
@@ -110,6 +110,21 @@ namespace WechatMentions
                 e.Graphics.FillEllipse(cream, 16, 20, 7, 5);
                 e.Graphics.FillEllipse(cream, 10, 16, 3, 4);
                 e.Graphics.FillEllipse(cream, 21, 15, 3, 4);
+                if (!SystemInformation.HighContrast)
+                {
+                    using (Pen stripe = new Pen(Color.FromArgb(81, 74, 58), 1.3F) { LineJoin = LineJoin.Round })
+                    {
+                        e.Graphics.DrawLines(stripe, new[] { new PointF(12, 11), new PointF(13, 15),
+                            new PointF(16, 12), new PointF(19, 15), new PointF(20, 11) });
+                        e.Graphics.DrawLine(stripe, 6, 18, 9, 19);
+                        e.Graphics.DrawLine(stripe, 25, 18, 28, 17);
+                    }
+                    using (Brush pupil = new SolidBrush(Color.FromArgb(65, 61, 52)))
+                    {
+                        e.Graphics.FillEllipse(pupil, 11, 17, 1, 2);
+                        e.Graphics.FillEllipse(pupil, 22, 16, 1, 2);
+                    }
+                }
                 e.Graphics.FillEllipse(green, 24, 24, 7, 7);
             }
             e.Graphics.Restore(saved);

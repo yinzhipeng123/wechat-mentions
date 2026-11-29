@@ -2,7 +2,7 @@
 
 Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系人，并备份文件与照片。
 
-**当前版本：0.8.1｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
+**本地试用版：0.9.0（尚未发布）｜公开稳定版：0.8.1｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
 
 ## 功能
 
@@ -16,12 +16,15 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 | 减少重复备份 | 同账号中内容完全相同的文件、照片尽量共用一份，每次收发记录仍保留；不同账号分开，已有重复副本不自动删除。 |
 | 筛选与复制 | 按账号、群聊、日期、状态筛选；备份表格支持逐列输入筛选，右键复制完整姓名、单元格、整行或选择文字。 |
 | 绿色界面 | 统一绿色主题、圆角按钮与卡片，标题带原创小猫；保留可复制文字、调节列宽和 Windows 显示缩放。 |
-| 桌面小猫 | 工作日 09:00 出窝、16:50 提醒下班、17:00 回窝，周末休息；10:30 和 15:00 提醒喂食。睡觉时单击唤醒，默认陪伴 5 分钟；右键可喂食、回窝或调整设置。 |
+| 桌面狸花猫（0.9.0 试用） | 原创狸花猫，带回窝、出窝动画。工作日 09:00 出窝、17:00 回窝，周末休息；支持喂食提醒、单击唤醒和自定义作息。 |
+| 同步打字（0.9.0 试用） | 右键小猫切换“日常陪伴 / 同步打字”；按键时小猫跟着敲键盘，对应键帽亮起。默认日常陪伴，键盘互动仅在本机呈现，不记录输入内容。 |
 | 在线更新 | 自动比较 GitHub / Gitee 正式版本，也可固定选择来源；确认后下载、校验、安装并重启，保留本机设置和备份。 |
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/yinzhipeng123/wechat-mentions/releases) 或 [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases) 下载对应版本的 **`WechatMentions-版本号-win-x64.zip`**。项目仓库：[GitHub](https://github.com/yinzhipeng123/wechat-mentions) · [Gitee](https://gitee.com/yinzhipeng123/wechat-mentions)。
+目前公开下载仍是 **0.8.1 稳定版**：[GitHub Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.8.1) · [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.8.1)。下载 **`WechatMentions-0.8.1-win-x64.zip`**。项目仓库：[GitHub](https://github.com/yinzhipeng123/wechat-mentions) · [Gitee](https://gitee.com/yinzhipeng123/wechat-mentions)。
+
+**0.9.0 本轮仅在本机编译试用，尚未上传或通过在线更新推送。** 狸花猫和同步打字的使用方法见 [桌面宠物](docs/desktop-pet.md)。
 
 1. 完整解压，保留 `reader` 等文件夹，双击 `WechatMentions.exe`；运行不需要安装 Python。
 2. 登录电脑版微信，选择对应账号，读取历史 @我；点击“沟通助手”读取待回复统计。
@@ -41,7 +44,7 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 
 ## 手动编译
 
-准备 **Windows x64、.NET Framework 4.8、Python 3.10 x64**；使用下方克隆命令还需安装 Git，也可下载 Release 的 Source code ZIP 后解压。无需安装 Visual Studio 或 PyCharm，编译时不需要登录微信。
+准备 **Windows x64、.NET Framework 4.8、Python 3.10 x64**；使用下方克隆命令还需安装 Git，也可使用源码 ZIP。无需安装 Visual Studio 或 PyCharm，编译时不需要登录微信。下方步骤适用于各版本源码；目前克隆公开仓库得到的是稳定版，试用 0.9.0 请使用本机这份源码。
 
 在 PowerShell 中执行：
 
@@ -57,16 +60,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 默认构建会运行测试、编译主程序和更新程序、打包读取组件并准备图片解码组件。首次构建需要联网安装依赖和下载固定版本的 FFmpeg，请使用上方完整构建命令。
 
-构建成功后得到：
+在本机 0.9.0 源码目录构建成功后得到以下文件；其他版本按其构建脚本中的版本号输出：
 
 ```text
-dist/WechatMentions-0.8.1/                 # 可直接运行的完整程序目录
-dist/WechatMentions-0.8.1-win-x64.zip      # 可分发的便携包
-dist/WechatMentions-0.8.1-win-x64.zip.sha256
+dist/WechatMentions-0.9.0/                 # 可直接运行的完整程序目录
+dist/WechatMentions-0.9.0-win-x64.zip      # 本地试用便携包
+dist/WechatMentions-0.9.0-win-x64.zip.sha256
 ```
 
 ## 隐私与第三方组件
 
 消息和附件在本机处理。更新功能仅访问 GitHub / Gitee 上固定的 `yinzhipeng123/wechat-mentions` 仓库及其发行资产，不上传微信数据。主窗口底部提供 TeamBotGo 官网入口，仅在点击或按 Enter 后由系统浏览器访问，不会自动打开。发布的源码与便携包不包含个人微信账号、聊天记录、备份文件或本机配置。运行时设置与临时读取文件位于 `%LOCALAPPDATA%\WechatMentions`，备份文件与收发清单位于所选备份目录；清理方式见 [使用说明](docs/usage.md#数据处理与移除)。
 
-本项目是独立第三方工具，与腾讯或微信官方无关联。桌面宠物为原创程序绘制，无需下载美术素材。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [发布记录](docs/releases/v0.8.1.md)。
+本项目是独立第三方工具，与腾讯或微信官方无关联。桌面宠物为原创程序绘制，无需下载美术素材；同步打字不保存按键历史、不上传输入，也不会替用户发送按键。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [0.9.0 试用记录](docs/releases/v0.9.0.md) 和 [0.8.1 稳定版记录](docs/releases/v0.8.1.md)。

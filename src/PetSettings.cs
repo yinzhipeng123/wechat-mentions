@@ -17,7 +17,14 @@ namespace WechatMentions
 
     internal enum PetKind
     {
-        BlackCat
+        BlackCat,
+        TabbyCat
+    }
+
+    internal enum PetScene
+    {
+        Companion,
+        Typing
     }
 
     // Pet preferences are deliberately separate from chat, backup and reply data.
@@ -32,6 +39,7 @@ namespace WechatMentions
         public bool Enabled { get; set; }
         public PetVisibility Visibility { get; set; }
         public PetKind Kind { get; set; }
+        public PetScene Scene { get; set; }
         public TimeSpan WorkStart { get; set; }
         public TimeSpan SleepStart { get; set; }
         public List<TimeSpan> FeedTimes { get; set; }
@@ -45,6 +53,7 @@ namespace WechatMentions
             public bool Enabled { get; set; }
             public string Visibility { get; set; }
             public string Kind { get; set; }
+            public string Scene { get; set; }
             public string WorkStart { get; set; }
             public string SleepStart { get; set; }
             public List<string> FeedTimes { get; set; }
@@ -55,9 +64,12 @@ namespace WechatMentions
         public PetSettings()
         {
             Version = CurrentVersion;
-            Enabled = true;
+            // New installations keep the desktop pet disabled until the user
+            // explicitly enables it from the tray or the pet context menu.
+            Enabled = false;
             Visibility = PetVisibility.Always;
-            Kind = PetKind.BlackCat;
+            Kind = PetKind.TabbyCat;
+            Scene = PetScene.Companion;
             WorkStart = new TimeSpan(9, 0, 0);
             SleepStart = new TimeSpan(17, 0, 0);
             FeedTimes = new List<TimeSpan> { new TimeSpan(10, 30, 0), new TimeSpan(15, 0, 0) };
@@ -69,7 +81,14 @@ namespace WechatMentions
         {
             PetSettings result = new PetSettings();
             if (legacy != null)
+            {
+                // A legacy settings file proves this is an upgrade from a
+                // version where the pet was already enabled by default.
+                // Preserve that behavior; a genuinely new installation has
+                // no legacy settings and remains disabled.
+                result.Enabled = true;
                 result.Visibility = legacy.AlwaysVisible ? PetVisibility.Always : PetVisibility.WhenWeChat;
+            }
             return result;
         }
 
@@ -106,6 +125,14 @@ namespace WechatMentions
             PetKind kind;
             if (!Enum.TryParse<PetKind>(data.Kind, true, out kind) ||
                 !Enum.IsDefined(typeof(PetKind), kind)) throw new InvalidDataException();
+            // Previous versions only wrote BlackCat. The new artwork replaces
+            // that appearance without resetting the user's schedule or reminders.
+            if (kind == PetKind.BlackCat) kind = PetKind.TabbyCat;
+            PetScene scene;
+            // Missing or unfamiliar scene values never enable keyboard input.
+            // Keep the remaining preferences when reading older/newer documents.
+            if (!Enum.TryParse<PetScene>(data.Scene, true, out scene) ||
+                !Enum.IsDefined(typeof(PetScene), scene)) scene = PetScene.Companion;
             TimeSpan work = ParseTime(data.WorkStart);
             TimeSpan sleep = ParseTime(data.SleepStart);
             if (work >= sleep) throw new InvalidDataException();
@@ -117,6 +144,7 @@ namespace WechatMentions
                 Enabled = data.Enabled,
                 Visibility = visibility,
                 Kind = kind,
+                Scene = scene,
                 WorkStart = work,
                 SleepStart = sleep,
                 FeedTimes = feeds,
@@ -155,6 +183,7 @@ namespace WechatMentions
                     Enabled = Enabled,
                     Visibility = Visibility.ToString(),
                     Kind = Kind.ToString(),
+                    Scene = Scene.ToString(),
                     WorkStart = FormatTime(WorkStart),
                     SleepStart = FormatTime(SleepStart),
                     FeedTimes = FeedTimes.OrderBy(value => value).Select(FormatTime).ToList(),
@@ -196,7 +225,8 @@ namespace WechatMentions
             if (FeedTimes == null || FeedTimes.Count > 8 || FeedTimes.Any(value => value < TimeSpan.Zero || value >= TimeSpan.FromDays(1) || value.Ticks % TimeSpan.TicksPerMinute != 0))
                 throw new ArgumentException();
             if (CompanionSeconds < 1 || CompanionSeconds > 3600) throw new ArgumentException();
-            if (!Enum.IsDefined(typeof(PetVisibility), Visibility) || !Enum.IsDefined(typeof(PetKind), Kind)) throw new ArgumentException();
+            if (!Enum.IsDefined(typeof(PetVisibility), Visibility) || !Enum.IsDefined(typeof(PetKind), Kind) ||
+                !Enum.IsDefined(typeof(PetScene), Scene)) throw new ArgumentException();
         }
 
         public PetSettings Copy()
@@ -206,6 +236,7 @@ namespace WechatMentions
                 Enabled = Enabled,
                 Visibility = Visibility,
                 Kind = Kind,
+                Scene = Scene,
                 WorkStart = WorkStart,
                 SleepStart = SleepStart,
                 FeedTimes = FeedTimes == null ? new List<TimeSpan>() : FeedTimes.Distinct().OrderBy(value => value).ToList(),

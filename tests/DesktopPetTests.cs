@@ -60,7 +60,7 @@ namespace WechatMentions
             Assert(restored.FeedTimes.SequenceEqual(defaults.FeedTimes), "feed times round trip");
             File.WriteAllText(path, "{\"Version\":1,\"Visibility\":\"bad\"}");
             PetSettings corrupt = PetSettings.Load(path);
-            Assert(corrupt.LoadError != null && corrupt.Enabled && corrupt.Visibility == PetVisibility.Always, "corrupt settings fallback");
+            Assert(corrupt.LoadError != null && !corrupt.Enabled && corrupt.Visibility == PetVisibility.Always, "corrupt settings fallback keeps new-install default off");
             AppSettings loadedLegacy = AppSettings.Load(Path.Combine(root, "missing-legacy.ini"));
             loadedLegacy.ButtonPosition = legacy.ButtonPosition;
             loadedLegacy.AlwaysVisible = true;
@@ -68,7 +68,7 @@ namespace WechatMentions
             Assert(migrated.Visibility == PetVisibility.Always, "legacy always-visible migration");
             Assert(loadedLegacy.ButtonPosition == new Point(123, 456), "legacy position remains separate");
             PetSettings fresh = PetSettings.Load(Path.Combine(root, "fresh-settings.json"));
-            Assert(fresh.Visibility == PetVisibility.Always, "new install is always visible");
+            Assert(!fresh.Enabled && fresh.Visibility == PetVisibility.Always, "new install is disabled until explicitly enabled");
             string legacyPath = Path.Combine(root, "legacy.ini");
             File.WriteAllText(legacyPath, "alwaysVisible=false\nx=45\ny=99\n");
             AppSettings realLegacy = AppSettings.Load(legacyPath);
@@ -84,7 +84,7 @@ namespace WechatMentions
 
         private static void TestSchedule()
         {
-            PetSettings settings = new PetSettings();
+            PetSettings settings = new PetSettings { Enabled = true };
             DesktopPetController controller = new DesktopPetController(settings);
             DateTime fridayBefore = new DateTime(2026, 11, 27, 8, 59, 59, DateTimeKind.Local);
             DesktopPetSnapshot snapshot = controller.Tick(fridayBefore);
@@ -108,8 +108,8 @@ namespace WechatMentions
             AppSettings app = AppSettings.Load(appPath);
             PetSettings first = PetSettings.Load(petPath, null);
             string error;
-            Assert(first.Visibility == PetVisibility.Always && first.Save(petPath, out error),
-                "first install immediately persists desktop visibility");
+            Assert(!first.Enabled && first.Visibility == PetVisibility.Always && first.Save(petPath, out error),
+                "first install immediately persists disabled desktop pet preferences");
             app.ButtonPosition = new Point(87, 212);
             Assert(app.Save(appPath), "first drag persists a legacy position");
             AppSettings secondApp = AppSettings.Load(appPath);
@@ -131,7 +131,7 @@ namespace WechatMentions
                 "old-install first-run migration retains original visibility and position");
 
             DateTime feedingTime = new DateTime(2026, 11, 27, 10, 30, 0, DateTimeKind.Local);
-            using (DesktopPetController pet = new DesktopPetController(new PetSettings(), () => feedingTime))
+            using (DesktopPetController pet = new DesktopPetController(new PetSettings { Enabled = true }, () => feedingTime))
             {
                 int reminders = 0;
                 pet.ReminderRaised += delegate { reminders++; };
@@ -145,7 +145,7 @@ namespace WechatMentions
 
         private static void TestRemindersAndGreeting()
         {
-            PetSettings settings = new PetSettings { CompanionSeconds = 300 };
+            PetSettings settings = new PetSettings { Enabled = true, CompanionSeconds = 300 };
             DesktopPetController controller = new DesktopPetController(settings);
             int reminders = 0;
             controller.ReminderRaised += delegate { reminders++; };
@@ -184,7 +184,7 @@ namespace WechatMentions
         private static void TestPersistentProgressAndClock(string root)
         {
             DateTime now = new DateTime(2026, 11, 27, 10, 30, 0, DateTimeKind.Local);
-            PetSettings settings = new PetSettings();
+            PetSettings settings = new PetSettings { Enabled = true };
             string path = Path.Combine(root, "pet-state.json");
             PetActivityState activity = PetActivityState.Load(path);
             DesktopPetController first = new DesktopPetController(settings, () => now, activity);

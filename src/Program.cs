@@ -12,8 +12,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.8.1.0")]
-[assembly: AssemblyFileVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -72,6 +72,8 @@ namespace WechatMentions
         private readonly ToolStripMenuItem hiddenPetItem;
         private readonly ToolStripMenuItem petEnabledItem;
         private readonly ToolStripMenuItem petBubblesItem;
+        private readonly ToolStripMenuItem companionSceneItem;
+        private readonly ToolStripMenuItem typingSceneItem;
         private readonly ToolStripMenuItem feedPetItem;
         private readonly ToolStripMenuItem nestPetItem;
         private readonly DesktopPetController pet;
@@ -152,7 +154,9 @@ namespace WechatMentions
             communication.ReadRequested += delegate { backupScheduler.YieldToForeground(); };
             floating = new FloatingButtonForm();
             floating.ShowBubbles = petSettings.ShowBubbles;
+            floating.Scene = petSettings.Scene;
             floating.SetPetState(pet.Current);
+            floating.RefreshStateRequested += delegate { if (!exiting) floating.SetPetState(pet.Tick()); };
             petSettingsForm = new PetSettingsForm(ApplyPetSettings);
             petSettingsForm.Icon = appIcon;
             history.Icon = appIcon;
@@ -180,8 +184,11 @@ namespace WechatMentions
                 proposed.ShowBubbles = !proposed.ShowBubbles;
                 ApplyPetSettings(proposed);
             });
+            companionSceneItem = new ToolStripMenuItem("日常陪伴", null, delegate { SetPetScene(PetScene.Companion); });
+            typingSceneItem = new ToolStripMenuItem("同步打字", null, delegate { SetPetScene(PetScene.Typing); });
             petMenu.DropDownItems.AddRange(new ToolStripItem[] { petEnabledItem, new ToolStripSeparator(),
-                alwaysItem, wechatOnlyItem, hiddenPetItem, new ToolStripSeparator(), petBubblesItem });
+                alwaysItem, wechatOnlyItem, hiddenPetItem, new ToolStripSeparator(),
+                companionSceneItem, typingSceneItem, new ToolStripSeparator(), petBubblesItem });
             petMenu.DropDownItems.Add("宠物设置…", null, delegate { if (!exiting) petSettingsForm.Open(petSettings); });
             menu.Items.Add(petMenu);
             feedPetItem = new ToolStripMenuItem("喂食小猫", null, delegate { FeedPet(); });
@@ -231,7 +238,6 @@ namespace WechatMentions
                 if (wake.WaitOne(0)) OpenPanel();
                 floating.SetPetState(pet.Tick());
                 UpdateVisibility();
-                if (floating.Visible) floating.AdvanceAnimation();
                 CheckIdentity();
                 backupScheduler.Tick(refreshing || pendingRead || accountsLoading || communication.IsReading);
                 updates.Tick();
@@ -258,6 +264,7 @@ namespace WechatMentions
             petSettings = proposed.Copy();
             pet.Configure(petSettings);
             floating.ShowBubbles = petSettings.ShowBubbles;
+            floating.Scene = petSettings.Scene;
             floating.SetPetState(pet.Current);
             // Preserve the old preference for users who later run an earlier version.
             settings.AlwaysVisible = petSettings.Visibility == PetVisibility.Always;
@@ -274,6 +281,13 @@ namespace WechatMentions
             ApplyPetSettings(proposed);
         }
 
+        private void SetPetScene(PetScene scene)
+        {
+            PetSettings proposed = petSettings.Copy();
+            proposed.Scene = scene;
+            ApplyPetSettings(proposed);
+        }
+
         private void RefreshPetMenu()
         {
             petEnabledItem.Checked = petSettings.Enabled;
@@ -281,6 +295,8 @@ namespace WechatMentions
             wechatOnlyItem.Checked = petSettings.Visibility == PetVisibility.WhenWeChat;
             hiddenPetItem.Checked = petSettings.Visibility == PetVisibility.Hidden;
             petBubblesItem.Checked = petSettings.ShowBubbles;
+            companionSceneItem.Checked = petSettings.Scene == PetScene.Companion;
+            typingSceneItem.Checked = petSettings.Scene == PetScene.Typing;
             feedPetItem.Enabled = nestPetItem.Enabled = petSettings.Enabled;
         }
 

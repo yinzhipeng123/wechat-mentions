@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -242,6 +243,91 @@ namespace WechatMentions
             }
         }
 
+        private static void NewSceneTests()
+        {
+            Check(PetKeyboardLayout.Keys.Select(key => key.VirtualKey).Distinct().Count() == PetKeyboardLayout.Keys.Count,
+                "keyboard caps use distinct physical key identities");
+            Check(PetKeyboardLayout.Find(13) != null && PetKeyboardLayout.Find(256) != null &&
+                PetKeyboardLayout.Find(13).Bounds != PetKeyboardLayout.Find(256).Bounds, "main and keypad Enter have separate positions");
+            foreach (PetKeyCap cap in PetKeyboardLayout.Keys)
+                Check(cap.Bounds.Left >= 0 && cap.Bounds.Top >= 0 && cap.Bounds.Right <= PetRenderer.CanvasWidth &&
+                    cap.Bounds.Bottom <= PetRenderer.CanvasHeight, "key cap stays inside pet canvas " + cap.VirtualKey);
+            foreach (int dpi in new[] { 96, 144 })
+            {
+                Size size = new Size(PetRenderer.CanvasWidth * dpi / 96, PetRenderer.CanvasHeight * dpi / 96);
+                PetAnimationSnapshot still = new PetAnimationSnapshot(PetMotion.None, 1);
+                using (Bitmap idle = PetRenderer.Render(size, DesktopPetVisualState.Working, 5, null, false, still,
+                    new PetTypingSnapshot(true, null)))
+                using (Bitmap a = PetRenderer.Render(size, DesktopPetVisualState.Working, 5, null, false, still,
+                    new PetTypingSnapshot(true, new[] { 65 })))
+                using (Bitmap enter = PetRenderer.Render(size, DesktopPetVisualState.Working, 5, null, false, still,
+                    new PetTypingSnapshot(true, new[] { 256 })))
+                {
+                    Check(Signature(idle) != Signature(a), "pressing A visibly changes typing scene " + dpi);
+                    Check(Signature(a) != Signature(enter), "different physical keys drive different visible positions " + dpi);
+                }
+                foreach (PetMotion motion in new[] { PetMotion.EnteringNest, PetMotion.LeavingNest })
+                {
+                    long previous = 0;
+                    foreach (float progress in new[] { 0F, .25F, .5F, .75F, 1F })
+                    using (Bitmap image = PetRenderer.Render(size, motion == PetMotion.EnteringNest ? DesktopPetVisualState.Sleeping : DesktopPetVisualState.Working,
+                        5, null, false, new PetAnimationSnapshot(motion, progress), new PetTypingSnapshot(false, null)))
+                    {
+                        Check(Signature(image) != previous, "nest motion has distinct travel frames " + motion + "/" + progress + "/" + dpi);
+                        Check(image.GetPixel(0, 0).A == 0 && image.GetPixel(size.Width - 1, size.Height - 1).A == 0,
+                            "animated pet retains transparent outer corners " + motion + "/" + dpi);
+                        previous = Signature(image);
+                    }
+                }
+            }
+        }
+
+        private static double VisualDifference(Bitmap first, Bitmap second)
+        {
+            double difference = 0;
+            for (int y = 0; y < first.Height; y++)
+                for (int x = 0; x < first.Width; x++)
+                {
+                    Color a = first.GetPixel(x, y), b = second.GetPixel(x, y);
+                    // Compare premultiplied color so transparent RGB does not
+                    // count as a visible discontinuity on the desktop.
+                    difference += Math.Abs(a.A - b.A) + Math.Abs(a.R * a.A - b.R * b.A) / 255.0 +
+                        Math.Abs(a.G * a.A - b.G * b.A) / 255.0 + Math.Abs(a.B * a.A - b.B * b.A) / 255.0;
+                }
+            return difference / (first.Width * first.Height * 4.0 * 255);
+        }
+
+        private static void MotionBoundaryTests()
+        {
+            foreach (int dpi in new[] { 96, 144 })
+            {
+                Size size = new Size(PetRenderer.CanvasWidth * dpi / 96, PetRenderer.CanvasHeight * dpi / 96);
+                foreach (PetMotion motion in new[] { PetMotion.EnteringNest, PetMotion.LeavingNest })
+                    foreach (float endpoint in new[] { 0F, 1F })
+                    {
+                        bool sleeping = (motion == PetMotion.EnteringNest) == (endpoint == 1);
+                        DesktopPetVisualState expected = sleeping ? DesktopPetVisualState.Sleeping : DesktopPetVisualState.Working;
+                        DesktopPetVisualState target = motion == PetMotion.EnteringNest ? DesktopPetVisualState.Sleeping : DesktopPetVisualState.Working;
+                        using (Bitmap reference = PetRenderer.Render(size, expected, 5, null, false))
+                        using (Bitmap boundary = PetRenderer.Render(size, target, 5, null, false,
+                            new PetAnimationSnapshot(motion, endpoint), new PetTypingSnapshot(false, null)))
+                        using (Bitmap adjacent = PetRenderer.Render(size, target, 5, null, false,
+                            new PetAnimationSnapshot(motion, endpoint == 0 ? .005F : .995F), new PetTypingSnapshot(false, null)))
+                        {
+                            Check(VisualDifference(reference, boundary) < .00001,
+                                "nest endpoint meets settled pose " + motion + "/" + endpoint + "/" + dpi);
+                            Check(VisualDifference(reference, adjacent) < .02,
+                                "nest and cat do not pop at adjacent transition frame " + motion + "/" + endpoint + "/" + dpi);
+                        }
+                    }
+                using (Bitmap entering = PetRenderer.Render(size, DesktopPetVisualState.Sleeping, 5, null, false,
+                    new PetAnimationSnapshot(PetMotion.EnteringNest, .3F), new PetTypingSnapshot(false, null)))
+                using (Bitmap leaving = PetRenderer.Render(size, DesktopPetVisualState.Working, 5, null, false,
+                    new PetAnimationSnapshot(PetMotion.LeavingNest, .7F), new PetTypingSnapshot(false, null)))
+                    Check(VisualDifference(entering, leaving) < .00001, "mid-motion reversal follows the same geometry " + dpi);
+            }
+        }
+
         private static void WindowTests()
         {
             using (FloatingButtonForm form = new FloatingButtonForm())
@@ -352,6 +438,8 @@ namespace WechatMentions
                 StartupLifecycleTests();
                 DeferredLifecycleTests();
                 RenderTests();
+                NewSceneTests();
+                MotionBoundaryTests();
                 AspectRatioTests();
                 WindowTests();
                 Preview();
