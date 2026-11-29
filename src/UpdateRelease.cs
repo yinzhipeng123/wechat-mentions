@@ -2,6 +2,8 @@ using System;
 
 namespace WechatMentions
 {
+    internal enum UpdateChannel { Auto, GitHub, Gitee }
+
     internal sealed class UpdateException : Exception
     {
         public string Code { get; private set; }
@@ -12,6 +14,7 @@ namespace WechatMentions
 
     internal sealed class UpdateAsset
     {
+        public long Id;
         public string Name;
         public string Url;
         public long Size;
@@ -20,6 +23,11 @@ namespace WechatMentions
 
     internal sealed class UpdateRelease
     {
+        public UpdateChannel Source = UpdateChannel.GitHub;
+        public UpdateChannel Channel = UpdateChannel.GitHub;
+        public string CheckWarning;
+        // A digest observed on the matching peer release pins mirror downloads.
+        internal string ExpectedSha256;
         public Version Version;
         public string Tag;
         public string Notes;
@@ -30,6 +38,7 @@ namespace WechatMentions
 
     internal sealed class UpdateProgress
     {
+        public UpdateChannel Source = UpdateChannel.GitHub;
         public string Phase;
         public long Completed;
         public long Total;
@@ -37,6 +46,7 @@ namespace WechatMentions
 
     internal sealed class PreparedUpdate
     {
+        public UpdateChannel Source = UpdateChannel.GitHub;
         public string DirectoryPath;
         public string SessionDirectory;
         public Version Version;

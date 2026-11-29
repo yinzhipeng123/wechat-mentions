@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -21,7 +22,7 @@ namespace WechatMentions
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
         private static void Check(bool value, string message)
-        { assertions++; if (!value) throw new Exception("FAILED: " + message); }
+        { Interlocked.Increment(ref assertions); if (!value) throw new Exception("FAILED: " + message); }
 
         private static void Reject(Action action, string code, string message)
         {
@@ -34,13 +35,16 @@ namespace WechatMentions
         {
             internal readonly Dictionary<string, Func<UpdateHttpResponse>> Responses = new Dictionary<string, Func<UpdateHttpResponse>>(StringComparer.Ordinal);
             internal readonly List<string> Requests = new List<string>();
+            internal Action<Uri, bool, CancellationToken> BeforeSend;
             internal void Add(string url, byte[] data)
             { Responses[url] = delegate { return Response(200, data); }; }
             public UpdateHttpResponse Send(Uri uri, bool metadata, CancellationToken token)
             {
                 token.ThrowIfCancellationRequested();
-                Check(metadata == (uri.Host == "api.github.com"), "metadata headers only on metadata origin");
-                Requests.Add(uri.AbsoluteUri);
+                Check(metadata == (uri.Host == "api.github.com" || (uri.Host == "gitee.com" && uri.AbsolutePath.StartsWith("/api/v5/", StringComparison.Ordinal))),
+                    "metadata headers only on metadata origin");
+                lock (Requests) Requests.Add(uri.AbsoluteUri);
+                if (BeforeSend != null) BeforeSend(uri, metadata, token);
                 Func<UpdateHttpResponse> result;
                 if (!Responses.TryGetValue(uri.AbsoluteUri, out result)) throw new Exception("Unexpected synthetic URL: " + uri.Host);
                 return result();
@@ -50,8 +54,58 @@ namespace WechatMentions
         private sealed class ProgressCapture : IProgress<UpdateProgress>
         {
             internal readonly HashSet<string> Phases = new HashSet<string>();
+            internal readonly List<UpdateChannel> SwitchingSources = new List<UpdateChannel>();
             public void Report(UpdateProgress progress)
-            { Check(progress.Completed >= 0 && progress.Total >= progress.Completed, "progress bounded"); Phases.Add(progress.Phase); }
+            {
+                Check(progress.Completed >= 0 && progress.Total >= progress.Completed, "progress bounded");
+                Phases.Add(progress.Phase);
+                if (progress.Phase == "switching") SwitchingSources.Add(progress.Source);
+            }
+        }
+
+        private sealed class SyntheticClock
+        {
+            internal long Value;
+            internal long Read() { return Interlocked.Read(ref Value); }
+        }
+
+        private sealed class SlowStream : MemoryStream
+        {
+            private readonly SyntheticClock clock;
+            internal SlowStream(byte[] data, SyntheticClock clock) : base(data) { this.clock = clock; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int result = base.Read(buffer, offset, Math.Min(count, 128));
+                Interlocked.Add(ref clock.Value, 31000);
+                return result;
+            }
+        }
+
+        private sealed class RateStream : MemoryStream
+        {
+            private readonly SyntheticClock clock;
+            private readonly int bytesPerSecond;
+            internal int PositiveReads;
+            internal RateStream(byte[] data, SyntheticClock clock, int bytesPerSecond) : base(data)
+            { this.clock = clock; this.bytesPerSecond = bytesPerSecond; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int result = base.Read(buffer, offset, Math.Min(count, bytesPerSecond));
+                if (result > 0) { PositiveReads++; Interlocked.Add(ref clock.Value, 1000); }
+                return result;
+            }
+        }
+
+        private sealed class InterruptedStream : MemoryStream
+        {
+            private bool read;
+            internal InterruptedStream(byte[] data) : base(data) { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (read) throw new IOException("Synthetic disconnected network stream.");
+                read = true;
+                return base.Read(buffer, offset, Math.Min(count, 128));
+            }
         }
 
         private sealed class CancelStream : MemoryStream
@@ -84,6 +138,153 @@ namespace WechatMentions
         {
             return new Dictionary<string, object> { { "name", name }, { "size", size }, { "state", "uploaded" },
                 { "browser_download_url", "https://github.com/" + UpdateClient.Repository + "/releases/download/" + tag + "/" + name }, { "digest", digest } };
+        }
+
+        private static string Serialize(object value)
+        { return new JavaScriptSerializer().Serialize(value); }
+
+        private static string GiteeAssetUrl(string tag, string name)
+        { return "https://gitee.com/" + UpdateClient.Repository + "/releases/download/" + tag + "/" + name; }
+
+        private static Dictionary<string, object> GiteeAsset(string tag, string name, long size, bool includeSize)
+        {
+            var value = new Dictionary<string, object> { { "id", name.EndsWith(".sha256", StringComparison.Ordinal) ? 12 : 11 },
+                { "name", name }, { "browser_download_url", GiteeAssetUrl(tag, name) } };
+            if (includeSize) value.Add("size", size);
+            return value;
+        }
+
+        private static Dictionary<string, object> GiteeRecord(string tag, long id, bool prerelease, object[] assets)
+        {
+            return new Dictionary<string, object> { { "id", id }, { "tag_name", tag }, { "prerelease", prerelease },
+                { "body", "合成 Gitee 说明，不含个人数据。" }, { "assets", assets } };
+        }
+
+        private static void AddGiteeRelease(Transport transport, string tag, long id, byte[] package, byte[] checksum)
+        {
+            string name = "WechatMentions-" + tag.Substring(1) + "-win-x64.zip";
+            object[] assets = package == null ? new object[0] : new object[] {
+                GiteeAsset(tag, name, package.LongLength, false), GiteeAsset(tag, name + ".sha256", checksum.LongLength, false) };
+            object[] attachments = package == null ? new object[0] : new object[] {
+                GiteeAsset(tag, name, package.LongLength, true), GiteeAsset(tag, name + ".sha256", checksum.LongLength, true) };
+            object release = GiteeRecord(tag, id, false, assets);
+            transport.Add(UpdateClient.GiteeMetadataUrl, Bytes(Serialize(new[] { release })));
+            transport.Add(UpdateClient.GiteeTagUrl(tag), Bytes(Serialize(release)));
+            transport.Add(UpdateClient.GiteeAttachmentsUrl(id), Bytes(Serialize(attachments)));
+            if (package != null)
+            {
+                transport.Add(GiteeAssetUrl(tag, name), package);
+                transport.Add(GiteeAssetUrl(tag, name + ".sha256"), checksum);
+            }
+        }
+
+        private static void AddGitHubRelease(Transport transport, string tag, byte[] package, byte[] checksum)
+        {
+            string name = "WechatMentions-" + tag.Substring(1) + "-win-x64.zip";
+            object[] assets = package == null ? new object[0] : new object[] {
+                Asset(name, package.LongLength, tag, "sha256:" + Hash(package)),
+                Asset(name + ".sha256", checksum.LongLength, tag, "sha256:" + Hash(checksum)) };
+            byte[] body = Bytes(Json(tag, false, false, assets));
+            transport.Add(UpdateClient.MetadataUrl, body);
+            transport.Add(UpdateClient.GitHubTagUrl(tag), body);
+            if (package != null)
+            {
+                transport.Add("https://github.com/" + UpdateClient.Repository + "/releases/download/" + tag + "/" + name, package);
+                transport.Add("https://github.com/" + UpdateClient.Repository + "/releases/download/" + tag + "/" + name + ".sha256", checksum);
+            }
+        }
+
+        private static void ChannelMetadataTests()
+        {
+            Transport transport = new Transport();
+            AddGiteeRelease(transport, "v0.9.0", 90, null, null);
+            AddGitHubRelease(transport, "v0.9.0", null, null);
+            UpdateClient client = new UpdateClient(transport, ReleaseVersion);
+            UpdateRelease release = client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.Gitee && release.Channel == UpdateChannel.Gitee && release.Version == new Version(0, 9, 0, 0),
+                "Gitee release accepts its documented schema without a draft field");
+            Check(!transport.Requests.Contains(UpdateClient.MetadataUrl), "fixed Gitee check never queries GitHub");
+            transport.Requests.Clear();
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.Gitee && release.Channel == UpdateChannel.Auto && String.IsNullOrEmpty(release.CheckWarning),
+                "automatic same-version check prefers Gitee and preserves policy");
+            Check(transport.Requests.Contains(UpdateClient.MetadataUrl) && transport.Requests.Contains(UpdateClient.GiteeMetadataUrl),
+                "automatic check queries both sources");
+            byte[] metadataPackage = Bytes("Synthetic metadata-only package.");
+            string metadataName = "WechatMentions-0.9.0-win-x64.zip";
+            byte[] metadataChecksum = Bytes(Hash(metadataPackage) + "  " + metadataName + "\r\n");
+            AddGitHubRelease(transport, "v0.9.0", metadataPackage, metadataChecksum);
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.GitHub && release.Package != null && release.Checksum != null
+                && !String.IsNullOrEmpty(release.CheckWarning),
+                "same-version complete GitHub package is chosen when Gitee attachments are incomplete and warning is preserved");
+            AddGiteeRelease(transport, "v0.9.0", 90, metadataPackage, metadataChecksum);
+            foreach (object invalidId in new object[] { null, 0, -1, "11" })
+            {
+                Dictionary<string, object> invalidAttachment = GiteeAsset("v0.9.0", metadataName, metadataPackage.LongLength, true);
+                if (invalidId == null) invalidAttachment.Remove("id"); else invalidAttachment["id"] = invalidId;
+                transport.Add(UpdateClient.GiteeAttachmentsUrl(90), Bytes(Serialize(new object[] { invalidAttachment,
+                    GiteeAsset("v0.9.0", metadataName + ".sha256", metadataChecksum.LongLength, true) })));
+                Reject(delegate { client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); },
+                    "metadata_invalid", "Gitee attachment ID must identify a positive numeric attachment before any asset request");
+            }
+            AddGiteeRelease(transport, "v0.9.0", 90, metadataPackage, metadataChecksum);
+            Dictionary<string, object> conflictingDigest = GiteeAsset("v0.9.0", metadataName, metadataPackage.LongLength, true);
+            conflictingDigest["digest"] = "sha256:" + new string('a', 64);
+            transport.Add(UpdateClient.GiteeAttachmentsUrl(90), Bytes(Serialize(new object[] { conflictingDigest,
+                GiteeAsset("v0.9.0", metadataName + ".sha256", metadataChecksum.LongLength, true) })));
+            Reject(delegate { client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult(); },
+                "source_mismatch", "known same-version SHA conflict across metadata sources is rejected before downloading");
+            AddGiteeRelease(transport, "v0.9.0", 90, null, null);
+            AddGitHubRelease(transport, "v0.10.0", null, null);
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.GitHub && release.Version == new Version(0, 10, 0, 0), "newer GitHub release wins over stale mirror");
+            AddGiteeRelease(transport, "v0.11.0", 110, null, null);
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.Gitee && release.Version == new Version(0, 11, 0, 0), "newer Gitee stable release wins numerically");
+
+            transport.Add(UpdateClient.GiteeMetadataUrl, Bytes(Serialize(new object[] {
+                GiteeRecord("v0.9.0", 90, false, new object[0]), GiteeRecord("v0.11.0", 110, false, new object[0]),
+                GiteeRecord("v0.10.0", 100, false, new object[0]), GiteeRecord("v9.0.0", 900, true, new object[0]),
+                GiteeRecord("v99.0.0-rc1", 990, false, new object[0]) })));
+            release = client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Version == new Version(0, 11, 0, 0), "Gitee list selects highest stable version rather than first or last updated item");
+            transport.Responses[UpdateClient.MetadataUrl] = delegate { throw new WebException("Synthetic GitHub outage", WebExceptionStatus.ConnectFailure); };
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.Gitee && !String.IsNullOrEmpty(release.CheckWarning) && release.CheckWarning.Contains("GitHub"),
+                "partial availability reports the unchecked source instead of claiming globally latest");
+            transport.Add(UpdateClient.GiteeMetadataUrl, Bytes("[]"));
+            release = client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release != null && release.Version == null && !String.IsNullOrEmpty(release.CheckWarning),
+                "no release plus one failed source retains incomplete-check warning");
+
+            transport.Add(UpdateClient.GiteeMetadataUrl, Bytes("[{}]"));
+            Reject(delegate { client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); }, "metadata_invalid", "invalid Gitee release shape");
+            AddGitHubRelease(transport, "v0.10.0", null, null);
+            Reject(delegate { client.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult(); }, "metadata_invalid", "automatic check does not hide invalid metadata behind healthy source");
+            transport.Responses[UpdateClient.GiteeMetadataUrl] = delegate { return new UpdateHttpResponse { Status = 302, Location = UpdateClient.MetadataUrl, Body = new MemoryStream() }; };
+            Reject(delegate { client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); }, "unsafe_redirect", "Gitee metadata cannot redirect across sources");
+
+            AddGiteeRelease(transport, "v0.9.0", 90, null, null);
+            transport.BeforeSend = delegate(Uri uri, bool metadata, CancellationToken token) {
+                if (uri.AbsoluteUri != UpdateClient.MetadataUrl) return;
+                token.WaitHandle.WaitOne(5000);
+                token.ThrowIfCancellationRequested();
+                throw new Exception("Synthetic timeout token was not signaled.");
+            };
+            Stopwatch elapsed = Stopwatch.StartNew();
+            UpdateClient bounded = new UpdateClient(transport, ReleaseVersion, null, TimeSpan.FromMilliseconds(100));
+            release = bounded.CheckAsync(UpdateChannel.Auto, CancellationToken.None).GetAwaiter().GetResult();
+            Check(release.Source == UpdateChannel.Gitee && !String.IsNullOrEmpty(release.CheckWarning) && elapsed.ElapsedMilliseconds < 3000,
+                "one slow metadata source is independently bounded while healthy source survives");
+            transport.BeforeSend = null;
+
+            HttpWebRequest request = UpdateWebTransport.CreateRequest(new Uri(UpdateClient.GiteeMetadataUrl), true);
+            Check(!request.AllowAutoRedirect && !request.UseDefaultCredentials && !request.PreAuthenticate && request.Credentials == null && request.CookieContainer == null,
+                "Gitee requests have no credentials or cookies and validate redirects manually");
+            Check(request.Headers["Authorization"] == null && request.Headers["X-GitHub-Api-Version"] == null,
+                "GitHub-specific headers and authentication are not sent to Gitee");
+            Check(request.Accept == "application/json", "Gitee metadata uses ordinary JSON accept type");
         }
 
         private static void MetadataTests()
@@ -251,6 +452,355 @@ namespace WechatMentions
             }));
         }
 
+        private sealed class ChannelDownloadHarness
+        {
+            internal readonly Transport Transport = new Transport();
+            internal readonly ProgressCapture Progress = new ProgressCapture();
+            internal readonly UpdateClient Client;
+            internal readonly UpdateRelease Release;
+            internal readonly byte[] Package;
+            internal readonly byte[] Checksum;
+            internal readonly string Tag;
+            internal readonly string Name;
+            internal readonly string Stage;
+            internal readonly string GitHubPackageUrl;
+            internal readonly string GiteePackageUrl;
+
+            internal ChannelDownloadHarness(byte[] package, SyntheticClock clock = null)
+            {
+                Package = package;
+                Tag = "v" + ReleaseVersion.ToString(3);
+                Name = "WechatMentions-" + ReleaseVersion.ToString(3) + "-win-x64.zip";
+                Checksum = Bytes(Hash(package) + "  " + Name + "\r\n");
+                AddGiteeRelease(Transport, Tag, 800, Package, Checksum);
+                AddGitHubRelease(Transport, Tag, Package, Checksum);
+                Client = new UpdateClient(Transport, new Version(0, 5, 3, 0), clock == null ? (Func<long>)null : clock.Read, TimeSpan.FromSeconds(12));
+                Release = Client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult();
+                Release.Channel = UpdateChannel.Auto;
+                Stage = DirectoryName("channel-staging");
+                GitHubPackageUrl = "https://github.com/" + UpdateClient.Repository + "/releases/download/" + Tag + "/" + Name;
+                GiteePackageUrl = GiteeAssetUrl(Tag, Name);
+                Transport.Requests.Clear();
+            }
+
+            internal PreparedUpdate Download()
+            { return Client.DownloadAsync(Release, Stage, Progress, CancellationToken.None).GetAwaiter().GetResult(); }
+
+            internal void NetworkFailure()
+            { Transport.Responses[GiteePackageUrl] = delegate { throw new WebException("Synthetic unreachable source", WebExceptionStatus.ConnectFailure); }; }
+
+            internal void CheckClean(string message)
+            { Check(Directory.GetDirectories(Stage).Length == 0, message); }
+        }
+
+        private static void GiteeAttachmentRedirectTests(byte[] package)
+        {
+            ChannelDownloadHarness mirror = new ChannelDownloadHarness(package);
+            string packageHop = "https://gitee.com/" + UpdateClient.Repository + "/attach_files/11/download/" + mirror.Name;
+            string checksumHop = "https://gitee.com/" + UpdateClient.Repository + "/attach_files/12/download/" + mirror.Name + ".sha256";
+            string packageCdn = "https://foruda.gitee.com/attach_file/123/synthetic-package.zip?token=synthetic";
+            string checksumCdn = "https://foruda.gitee.com/attach_file/124/synthetic-package.zip.sha256?token=synthetic";
+            Check(mirror.Release.Package.Id == 11 && mirror.Release.Checksum.Id == 12,
+                "Gitee attachment metadata preserves the distinct package and sidecar IDs");
+            Check(!UpdateClient.IsTrustedUri(new Uri(packageHop), false, UpdateChannel.Gitee)
+                && !UpdateClient.IsTrustedUri(new Uri(checksumHop), false, UpdateChannel.Gitee),
+                "attachment intermediate paths are not globally trusted without an asset context");
+            mirror.Transport.Responses[mirror.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 302, Location = packageHop, Body = new MemoryStream() };
+            };
+            mirror.Transport.Responses[packageHop] = delegate {
+                return new UpdateHttpResponse { Status = 302, Location = packageCdn, Body = new MemoryStream() };
+            };
+            mirror.Transport.Responses[mirror.GiteePackageUrl + ".sha256"] = delegate {
+                return new UpdateHttpResponse { Status = 302, Location = checksumHop, Body = new MemoryStream() };
+            };
+            mirror.Transport.Responses[checksumHop] = delegate {
+                return new UpdateHttpResponse { Status = 302, Location = checksumCdn, Body = new MemoryStream() };
+            };
+            mirror.Transport.Add(packageCdn, package);
+            mirror.Transport.Add(checksumCdn, mirror.Checksum);
+            PreparedUpdate prepared = mirror.Download();
+            Check(prepared.Source == UpdateChannel.Gitee && prepared.PackageSha256 == Hash(package),
+                "observed Gitee release-to-attachment-to-CDN chains produce a verified complete package");
+            Check(String.Join("|", mirror.Transport.Requests) == String.Join("|", new[] {
+                mirror.GiteePackageUrl + ".sha256", checksumHop, checksumCdn,
+                mirror.GiteePackageUrl, packageHop, packageCdn }),
+                "both Gitee asset requests follow only their exact metadata-bound intermediate URLs");
+            mirror.Client.CleanupPrepared(prepared);
+            mirror.CheckClean("successful attachment redirect chain cleans its owned stage");
+
+            foreach (string rejected in new[] {
+                packageHop.Replace("/11/", "/12/"),
+                packageHop.Replace(mirror.Name, "different.zip"),
+                packageHop.Replace("/" + UpdateClient.Repository + "/", "/unrelated/project/"),
+                packageHop + "?download=1", checksumHop, mirror.GitHubPackageUrl,
+                "https://release-assets.githubusercontent.com/other.zip"
+            })
+            {
+                string location = rejected;
+                mirror.Transport.Requests.Clear();
+                mirror.Transport.Responses[mirror.GiteePackageUrl] = delegate {
+                    return new UpdateHttpResponse { Status = 302, Location = location, Body = new MemoryStream() };
+                };
+                Reject(delegate { mirror.Download(); }, "unsafe_redirect", "Gitee intermediate redirect cannot substitute ID, name, repository, query or source");
+                Check(mirror.Transport.Requests[mirror.Transport.Requests.Count - 1] == mirror.GiteePackageUrl
+                    && !mirror.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(mirror.Tag)),
+                    "invalid attachment redirect is rejected before sending it and cannot trigger fallback");
+                mirror.CheckClean("rejected attachment redirect removes its owned partial stage");
+            }
+
+            mirror.Transport.Requests.Clear();
+            mirror.Transport.Responses[mirror.GiteePackageUrl + ".sha256"] = delegate {
+                return new UpdateHttpResponse { Status = 302, Location = packageHop, Body = new MemoryStream() };
+            };
+            Reject(delegate { mirror.Download(); }, "unsafe_redirect", "checksum request cannot borrow the package attachment context");
+            Check(!mirror.Transport.Requests.Contains(packageHop) && !mirror.Transport.Requests.Contains(mirror.GiteePackageUrl),
+                "wrong checksum attachment is rejected before any ZIP request");
+            mirror.CheckClean("rejected checksum redirect leaves no stage");
+        }
+
+        private static void SlowThroughputBoundaryTests()
+        {
+            string fixture = Fixture();
+            byte[] randomData = new byte[3 * 1024 * 1024];
+            new Random(61987).NextBytes(randomData);
+            File.WriteAllBytes(Path.Combine(fixture, "docs", "throughput-fixture.dat"), randomData);
+            Manifest(fixture);
+            byte[] package = Archive(fixture);
+            Check(package.Length > 2 * 1024 * 1024, "incompressible valid fixture spans a full 30-second 64 KiB/s window");
+
+            SyntheticClock slowClock = new SyntheticClock();
+            ChannelDownloadHarness slow = new ChannelDownloadHarness(package, slowClock);
+            RateStream slowBody = new RateStream(package, slowClock, 48 * 1024);
+            slow.Transport.Responses[slow.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = slowBody };
+            };
+            PreparedUpdate prepared = slow.Download();
+            Check(slowBody.PositiveReads == 30 && slowClock.Value == 30000,
+                "48 KiB/s source is evaluated after the complete cumulative 30-second network window");
+            Check(prepared.Source == UpdateChannel.GitHub && prepared.PackageSha256 == Hash(package)
+                && slow.Progress.SwitchingSources.Count == 1,
+                "48 KiB/s source switches once to the same verified package");
+            slow.Client.CleanupPrepared(prepared);
+            slow.CheckClean("48 KiB/s fallback removes the slow partial session and successful session after cleanup");
+
+            SyntheticClock boundaryClock = new SyntheticClock();
+            ChannelDownloadHarness boundary = new ChannelDownloadHarness(package, boundaryClock);
+            RateStream boundaryBody = new RateStream(package, boundaryClock, 64 * 1024);
+            boundary.Transport.Responses[boundary.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = boundaryBody };
+            };
+            prepared = boundary.Download();
+            Check(boundaryBody.PositiveReads > 30 && boundaryClock.Value > 30000,
+                "64 KiB/s boundary test crosses a real throughput evaluation window");
+            Check(prepared.Source == UpdateChannel.Gitee && prepared.PackageSha256 == Hash(package)
+                && boundary.Progress.SwitchingSources.Count == 0
+                && !boundary.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(boundary.Tag)),
+                "exact 64 KiB/s boundary keeps the verified original source without fallback");
+            boundary.Client.CleanupPrepared(prepared);
+            boundary.CheckClean("64 KiB/s boundary download cleans its owned stage");
+        }
+
+        private static void ChannelDownloadTests()
+        {
+            byte[] package = Archive(Fixture());
+            GiteeAttachmentRedirectTests(package);
+            SlowThroughputBoundaryTests();
+            ChannelDownloadHarness mirror = new ChannelDownloadHarness(package);
+            PreparedUpdate prepared = mirror.Download();
+            Check(prepared.PackageSha256 == Hash(package) && !mirror.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(mirror.Tag)),
+                "healthy Gitee package validates its sidecar and does not fetch alternate metadata");
+            mirror.Client.CleanupPrepared(prepared);
+            mirror.CheckClean("successful Gitee package cleanup removes its owned stage");
+
+            string cdn = "https://foruda.gitee.com/attach_file/123/synthetic-package.zip?token=synthetic";
+            mirror.Transport.Responses[mirror.GiteePackageUrl] = delegate { return new UpdateHttpResponse { Status = 302, Location = cdn, Body = new MemoryStream() }; };
+            mirror.Transport.Add(cdn, package);
+            prepared = mirror.Download();
+            Check(mirror.Transport.Requests.Contains(cdn), "exact official Gitee CDN redirect is accepted");
+            mirror.Client.CleanupPrepared(prepared);
+            foreach (string rejected in new[] { "https://foruda.gitee.com.evil.invalid/a", "http://foruda.gitee.com/a", "https://user@foruda.gitee.com/a",
+                "https://foruda.gitee.com:444/a", "https://foruda.gitee.com/a#fragment", "https://release-assets.githubusercontent.com/a", mirror.GiteePackageUrl + "?other=1" })
+            {
+                string location = rejected;
+                mirror.Transport.Requests.Clear();
+                mirror.Transport.Responses[mirror.GiteePackageUrl] = delegate { return new UpdateHttpResponse { Status = 302, Location = location, Body = new MemoryStream() }; };
+                Reject(delegate { mirror.Download(); }, "unsafe_redirect", "Gitee redirect rejects untrusted source or URL decoration");
+                Check(!mirror.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(mirror.Tag)), "unsafe redirect never triggers source fallback");
+                mirror.CheckClean("unsafe Gitee redirect cleans its own stage");
+            }
+
+            ChannelDownloadHarness fallback = new ChannelDownloadHarness(package);
+            fallback.NetworkFailure();
+            fallback.Transport.Add(UpdateClient.MetadataUrl, Bytes(Json("v99.0.0", false, false, new object[0])));
+            prepared = fallback.Download();
+            Check(prepared.Version == ReleaseVersion && prepared.PackageSha256 == Hash(package) && prepared.Source == UpdateChannel.GitHub,
+                "network failure falls back to identical selected version and records actual GitHub source");
+            Check(fallback.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(fallback.Tag)) && !fallback.Transport.Requests.Contains(UpdateClient.MetadataUrl),
+                "fallback resolves the exact selected tag and never alternate latest");
+            Check(fallback.Progress.SwitchingSources.Count == 1 && fallback.Progress.SwitchingSources[0] == UpdateChannel.GitHub,
+                "fallback announces the new source once");
+            Check(Directory.GetDirectories(fallback.Stage).Length == 1, "failed first session is removed before successful source session remains");
+            fallback.Client.CleanupPrepared(prepared);
+            fallback.CheckClean("successful fallback cleanup leaves no partial source session");
+
+            ChannelDownloadHarness reverse = new ChannelDownloadHarness(package);
+            byte[] originalChecksum;
+            UpdateRelease githubSelected = Release(package, out originalChecksum);
+            githubSelected.Channel = UpdateChannel.Auto;
+            reverse.Transport.Responses[reverse.GitHubPackageUrl + ".sha256"] = delegate {
+                throw new WebException("Synthetic GitHub sidecar outage", WebExceptionStatus.Timeout);
+            };
+            prepared = reverse.Client.DownloadAsync(githubSelected, reverse.Stage, reverse.Progress, CancellationToken.None).GetAwaiter().GetResult();
+            Check(prepared.PackageSha256 == Hash(package) && prepared.Source == UpdateChannel.Gitee
+                && reverse.Transport.Requests.Contains(UpdateClient.GiteeTagUrl(reverse.Tag))
+                && !reverse.Transport.Requests.Contains(UpdateClient.GiteeMetadataUrl),
+                "GitHub asset digest safely pins reverse fallback when its sidecar is unavailable");
+            Check(reverse.Progress.SwitchingSources.Count == 1 && reverse.Progress.SwitchingSources[0] == UpdateChannel.Gitee,
+                "reverse fallback reports Gitee as actual download source");
+            reverse.Client.CleanupPrepared(prepared);
+            reverse.CheckClean("reverse fallback cleans its owned stage");
+
+            ChannelDownloadHarness nullTag = new ChannelDownloadHarness(package);
+            UpdateRelease githubForNullTag = Release(package, out originalChecksum);
+            githubForNullTag.Channel = UpdateChannel.Auto;
+            nullTag.Transport.Responses[nullTag.GitHubPackageUrl] = delegate {
+                throw new WebException("Synthetic GitHub package outage", WebExceptionStatus.ConnectFailure);
+            };
+            nullTag.Transport.Add(UpdateClient.GiteeTagUrl(nullTag.Tag), Bytes("null"));
+            Reject(delegate { nullTag.Client.DownloadAsync(githubForNullTag, nullTag.Stage, nullTag.Progress, CancellationToken.None).GetAwaiter().GetResult(); },
+                "asset_missing", "literal null exact-tag Gitee response reports missing release without dereferencing it");
+            Check(!nullTag.Transport.Requests.Contains(nullTag.GiteePackageUrl), "null alternate release cannot initiate an alternate package request");
+            nullTag.CheckClean("null exact-tag response leaves no partial package session");
+
+            ChannelDownloadHarness interrupted = new ChannelDownloadHarness(package);
+            interrupted.Transport.Responses[interrupted.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = new InterruptedStream(package) };
+            };
+            prepared = interrupted.Download();
+            Check(interrupted.Progress.Phases.Contains("switching") && prepared.PackageSha256 == Hash(package),
+                "network body failure after partial bytes falls back with verified identical content");
+            interrupted.Client.CleanupPrepared(prepared);
+            interrupted.CheckClean("interrupted first-source partial archive is removed");
+
+            SyntheticClock clock = new SyntheticClock();
+            ChannelDownloadHarness slow = new ChannelDownloadHarness(package, clock);
+            slow.Transport.Responses[slow.GiteePackageUrl] = delegate {
+                return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = new SlowStream(package, clock) };
+            };
+            prepared = slow.Download();
+            Check(slow.Progress.Phases.Contains("switching") && prepared.PackageSha256 == Hash(package),
+                "continuously trickling source triggers measured throughput fallback without real-time waiting");
+            slow.Client.CleanupPrepared(prepared);
+            slow.CheckClean("slow-source partial archive is cleaned before return");
+
+            ChannelDownloadHarness fixedSource = new ChannelDownloadHarness(package);
+            fixedSource.Release.Channel = UpdateChannel.Gitee;
+            fixedSource.NetworkFailure();
+            Reject(delegate { fixedSource.Download(); }, "network_unavailable", "fixed Gitee source fails without silently changing policy");
+            Check(!fixedSource.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(fixedSource.Tag)), "fixed source never resolves alternate metadata");
+            fixedSource.CheckClean("fixed source network failure cleans stage");
+
+            ChannelDownloadHarness tlsFailure = new ChannelDownloadHarness(package);
+            foreach (WebExceptionStatus status in new[] { WebExceptionStatus.TrustFailure, WebExceptionStatus.SecureChannelFailure })
+            {
+                WebExceptionStatus failureStatus = status;
+                tlsFailure.Transport.Requests.Clear();
+                tlsFailure.Transport.Responses[tlsFailure.GiteePackageUrl] = delegate {
+                    throw new WebException("Synthetic TLS validation failure", failureStatus);
+                };
+                Reject(delegate { tlsFailure.Download(); }, "tls_invalid", "TLS trust or secure-channel failure is fatal");
+                Check(!tlsFailure.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(tlsFailure.Tag)),
+                    "TLS validation failure never triggers fallback to hide the security error");
+                tlsFailure.CheckClean("TLS validation failure cleans only owned partial session");
+            }
+
+            ChannelDownloadHarness mismatch = new ChannelDownloadHarness(package);
+            mismatch.NetworkFailure();
+            mismatch.Transport.Add(UpdateClient.GitHubTagUrl(mismatch.Tag), Bytes(Json(mismatch.Tag, false, false, new object[] {
+                Asset(mismatch.Name, package.LongLength + 1, mismatch.Tag, "sha256:" + Hash(package)),
+                Asset(mismatch.Name + ".sha256", mismatch.Checksum.LongLength, mismatch.Tag, "sha256:" + Hash(mismatch.Checksum)) })));
+            Reject(delegate { mismatch.Download(); }, "source_mismatch", "same tag with different package size cannot be used for fallback");
+            Check(!mismatch.Transport.Requests.Contains(mismatch.GitHubPackageUrl), "different-size alternate rejected before ZIP request");
+            mismatch.CheckClean("mismatched source leaves no stage");
+
+            ChannelDownloadHarness wrongTag = new ChannelDownloadHarness(package);
+            wrongTag.NetworkFailure();
+            wrongTag.Transport.Add(UpdateClient.GitHubTagUrl(wrongTag.Tag), Bytes(Json("v99.0.0", false, false, new object[0])));
+            Reject(delegate { wrongTag.Download(); }, "source_mismatch", "exact-tag endpoint cannot substitute another version");
+            Check(!wrongTag.Transport.Requests.Contains(wrongTag.GitHubPackageUrl), "different-version alternate is never downloaded");
+
+            ChannelDownloadHarness wrongHash = new ChannelDownloadHarness(package);
+            wrongHash.NetworkFailure();
+            byte[] alternateChecksum = Bytes(new string('a', 64) + "  " + wrongHash.Name + "\r\n");
+            wrongHash.Transport.Add(UpdateClient.GitHubTagUrl(wrongHash.Tag), Bytes(Json(wrongHash.Tag, false, false, new object[] {
+                Asset(wrongHash.Name, package.LongLength, wrongHash.Tag, "sha256:" + new string('a', 64)),
+                Asset(wrongHash.Name + ".sha256", alternateChecksum.LongLength, wrongHash.Tag, "sha256:" + Hash(alternateChecksum)) })));
+            wrongHash.Transport.Add(wrongHash.GitHubPackageUrl + ".sha256", alternateChecksum);
+            Reject(delegate { wrongHash.Download(); }, "source_mismatch", "same tag and size with different SHA cannot be substituted");
+            Check(!wrongHash.Transport.Requests.Contains(wrongHash.GitHubPackageUrl), "different-hash alternate rejected before ZIP request");
+
+            ChannelDownloadHarness primaryConflict = new ChannelDownloadHarness(package);
+            UpdateRelease conflictingPrimary = Release(package, out originalChecksum);
+            conflictingPrimary.Channel = UpdateChannel.Auto;
+            conflictingPrimary.Checksum.Digest = null;
+            byte[] conflictingChecksum = Bytes(new string('a', 64) + "  " + primaryConflict.Name + "\r\n");
+            primaryConflict.Transport.Add(primaryConflict.GitHubPackageUrl + ".sha256", conflictingChecksum);
+            primaryConflict.Transport.Add(primaryConflict.GiteePackageUrl + ".sha256", conflictingChecksum);
+            primaryConflict.Transport.Responses[primaryConflict.GitHubPackageUrl] = delegate {
+                throw new WebException("Synthetic package unavailable after contradictory sidecar", WebExceptionStatus.ConnectFailure);
+            };
+            Reject(delegate { primaryConflict.Client.DownloadAsync(conflictingPrimary, primaryConflict.Stage, primaryConflict.Progress, CancellationToken.None).GetAwaiter().GetResult(); },
+                "source_mismatch", "original package digest cannot be replaced by a contradictory sidecar even if alternate would agree");
+            Check(!primaryConflict.Transport.Requests.Contains(primaryConflict.GitHubPackageUrl)
+                && !primaryConflict.Transport.Requests.Contains(UpdateClient.GiteeTagUrl(primaryConflict.Tag))
+                && !primaryConflict.Transport.Requests.Contains(primaryConflict.GiteePackageUrl),
+                "original SHA conflict stops before any package or alternate-source request");
+            primaryConflict.CheckClean("original SHA conflict creates no partial package session");
+
+            ChannelDownloadHarness unverified = new ChannelDownloadHarness(package);
+            unverified.Transport.Responses[unverified.GiteePackageUrl + ".sha256"] = delegate { throw new WebException("Synthetic checksum outage", WebExceptionStatus.Timeout); };
+            Reject(delegate { unverified.Download(); }, "source_unverified", "missing original sidecar and digest forbids silent source substitution");
+            Check(!unverified.Transport.Requests.Contains(unverified.GitHubPackageUrl), "unverified source never downloads alternate ZIP");
+
+            ChannelDownloadHarness checksumFailure = new ChannelDownloadHarness(package);
+            byte[] corrupted = (byte[])package.Clone(); corrupted[corrupted.Length / 2] ^= 1;
+            checksumFailure.Transport.Add(checksumFailure.GiteePackageUrl, corrupted);
+            Reject(delegate { checksumFailure.Download(); }, "package_checksum", "corrupt primary archive is fatal rather than hidden by fallback");
+            Check(!checksumFailure.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(checksumFailure.Tag)), "hash failure never fetches another source");
+            checksumFailure.CheckClean("hash failure cleans stage");
+
+            ChannelDownloadHarness canceled = new ChannelDownloadHarness(package);
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            {
+                canceled.Transport.Responses[canceled.GiteePackageUrl] = delegate {
+                    return new UpdateHttpResponse { Status = 200, Length = package.Length, Body = new CancelStream(package, cancellation) };
+                };
+                try { canceled.Client.DownloadAsync(canceled.Release, canceled.Stage, canceled.Progress, cancellation.Token).GetAwaiter().GetResult(); throw new Exception("cancel ignored"); }
+                catch (OperationCanceledException) { Check(true, "explicit user cancellation propagates across source policy"); }
+            }
+            Check(!canceled.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(canceled.Tag)), "user cancellation never starts fallback");
+            canceled.CheckClean("canceled dual-source download removes owned partials");
+
+            ChannelDownloadHarness diskFailure = new ChannelDownloadHarness(package);
+            string blocked = Path.Combine(diskFailure.Stage, "synthetic-file-not-directory"); File.WriteAllText(blocked, "keep");
+            Reject(delegate { diskFailure.Client.DownloadAsync(diskFailure.Release, blocked, diskFailure.Progress, CancellationToken.None).GetAwaiter().GetResult(); },
+                "stage_io", "local stage write failure is not treated as a source problem");
+            Check(!diskFailure.Transport.Requests.Contains(UpdateClient.GitHubTagUrl(diskFailure.Tag)) && File.ReadAllText(blocked) == "keep",
+                "disk error does not switch sources or remove existing data");
+
+            ChannelDownloadHarness attachments = new ChannelDownloadHarness(package);
+            object duplicate = GiteeAsset(attachments.Tag, attachments.Name, package.LongLength, true);
+            attachments.Transport.Add(UpdateClient.GiteeAttachmentsUrl(800), Bytes(Serialize(new object[] { duplicate, duplicate })));
+            Reject(delegate { attachments.Client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); }, "duplicate_asset", "Gitee duplicate attachments are rejected");
+            attachments.Transport.Add(UpdateClient.GiteeAttachmentsUrl(800), Bytes(Serialize(new object[] { GiteeAsset(attachments.Tag, attachments.Name, -1, true) })));
+            Reject(delegate { attachments.Client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); }, "asset_size", "Gitee attachment size must be valid");
+            Dictionary<string, object> unsafeAttachment = GiteeAsset(attachments.Tag, attachments.Name, package.LongLength, true);
+            unsafeAttachment["browser_download_url"] = "https://gitee.com/other/project/releases/download/" + attachments.Tag + "/" + attachments.Name;
+            attachments.Transport.Add(UpdateClient.GiteeAttachmentsUrl(800), Bytes(Serialize(new object[] { unsafeAttachment })));
+            Reject(delegate { attachments.Client.CheckAsync(UpdateChannel.Gitee, CancellationToken.None).GetAwaiter().GetResult(); }, "unsafe_source", "Gitee attachment must use the exact selected repository");
+        }
+
         private static void DownloadTests()
         {
             byte[] package = Archive(Fixture());
@@ -310,7 +860,7 @@ namespace WechatMentions
             try
             {
                 Check(ReleaseVersion >= new Version(0, 6, 0, 0), "fixture supports the current release format");
-                MetadataTests(); PackageTests(); DownloadTests();
+                MetadataTests(); ChannelMetadataTests(); PackageTests(); DownloadTests(); ChannelDownloadTests();
                 Console.WriteLine("UpdateDownload: " + assertions + " assertions passed (synthetic offline fixtures).");
                 return 0;
             }

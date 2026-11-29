@@ -12,8 +12,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.7.1.0")]
-[assembly: AssemblyFileVersion("0.7.1.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyFileVersion("0.8.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -134,7 +134,7 @@ namespace WechatMentions
             UpdateClient updateClient = new UpdateClient();
             updates = new UpdateController(updateSettings, Assembly.GetExecutingAssembly().GetName().Version,
                 delegate { string error; updateSettings.Save(updateSettingsPath, out error); return error; },
-                updateClient.CheckAsync,
+                token => updateClient.CheckAsync(updateSettings.Channel, token),
                 (release, progress, token) => updateClient.DownloadAsync(release,
                     Path.Combine(AppSettings.DirectoryPath, "updates"), progress, token),
                 (prepared, token) => UpdateInstaller.StartAsync(prepared, AppDomain.CurrentDomain.BaseDirectory,

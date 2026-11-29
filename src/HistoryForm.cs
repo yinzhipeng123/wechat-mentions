@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -69,8 +71,12 @@ namespace WechatMentions
             public override string ToString() { return Name; }
         }
 
-        public HistoryForm()
+        public HistoryForm() : this(OpenWebsite)
+        { }
+
+        internal HistoryForm(Action<ProcessStartInfo> openWebsite)
         {
+            if (openWebsite == null) throw new ArgumentNullException("openWebsite");
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -318,9 +324,10 @@ namespace WechatMentions
             root.Controls.Add(results, 0, 4);
 
             TableLayoutPanel footerPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, ColumnCount = 2, RowCount = 2 };
             footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             footerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             FlowLayoutPanel footerActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
@@ -356,6 +363,28 @@ namespace WechatMentions
             footerPanel.Controls.Add(footerActions, 1, 0);
             root.Controls.Add(footerPanel, 0, 5);
             UiCopy.AttachTextControls(this);
+            // Keep the native link's keyboard and double-click behavior separate
+            // from ordinary labels' text-selection helper.
+            LinkLabel website = new LinkLabel {
+                Text = "TeamBotGo · 团队桌面工作空间  ·  teambotgo.com",
+                AutoSize = true, Font = smallFont, BackColor = Color.Transparent,
+                LinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
+                ActiveLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : WechatTheme.PrimaryHover,
+                VisitedLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
+                LinkBehavior = LinkBehavior.AlwaysUnderline, TabStop = true,
+                Margin = new Padding(0, 4, 0, 0), Anchor = AnchorStyles.Left,
+                AccessibleName = "访问 TeamBotGo 官网",
+                AccessibleDescription = "在系统默认浏览器打开 https://teambotgo.com；按 Enter 访问。",
+                AccessibleRole = AccessibleRole.Link
+            };
+            website.LinkClicked += delegate {
+                try { openWebsite(new ProcessStartInfo { FileName = "https://teambotgo.com", UseShellExecute = true, Verb = "open" }); }
+                catch (Win32Exception) { ShowWebsiteOpenError(); }
+                catch (InvalidOperationException) { ShowWebsiteOpenError(); }
+                catch (System.Security.SecurityException) { ShowWebsiteOpenError(); }
+            };
+            footerPanel.Controls.Add(website, 0, 1);
+            footerPanel.SetColumnSpan(website, 2);
             Load += delegate {
                 int minimumContentWidth = MinimumSize.Width - (Width - ClientSize.Width);
                 FitWorkingArea();
@@ -363,6 +392,15 @@ namespace WechatMentions
                 FitMinimumLayout(root, minimumContentWidth);
             };
             ResumeLayout(true);
+        }
+
+        private static void OpenWebsite(ProcessStartInfo start)
+        { using (Process process = Process.Start(start)) { } }
+
+        private void ShowWebsiteOpenError()
+        {
+            MessageBox.Show(this, "无法打开系统默认浏览器。请手动访问 https://teambotgo.com。",
+                "访问 TeamBotGo 官网", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void FitWorkingArea()

@@ -37,6 +37,10 @@ namespace WechatMentions
         internal UpdateStage Stage { get; private set; }
         internal string Status { get; private set; }
         internal string SettingsWarning { get; private set; }
+        internal string CheckWarning { get; private set; }
+        internal UpdateChannel Channel { get { return settings.Channel; } }
+        internal UpdateChannel DownloadSource { get; private set; }
+        internal bool CanChangeChannel { get { return !stopped && !IsBusy && prepared == null && !InstallationCommitted; } }
         internal UpdateProgress Progress { get; private set; }
         internal bool AutoCheck { get { return settings.AutoCheck; } }
         internal bool IsBusy { get { return activeTask != null; } }
@@ -58,7 +62,7 @@ namespace WechatMentions
             utcNow = clock ?? (() => DateTime.UtcNow);
             Stopwatch watch = Stopwatch.StartNew();
             milliseconds = elapsedMilliseconds ?? (() => watch.ElapsedMilliseconds);
-            Status = "可检查 GitHub 正式新版本。只有点击更新后才会下载。";
+            Status = "可检查 GitHub / Gitee 正式新版本。自动模式同版本优先 Gitee，只有点击更新后才会下载。";
             SettingsWarning = settings.LoadError;
         }
 
@@ -96,15 +100,20 @@ namespace WechatMentions
             SavePreferences();
             Release = null;
             Progress = null;
+            CheckWarning = null;
+            DownloadSource = UpdateChannel.Auto;
             Stage = UpdateStage.Checking;
-            Status = "正在检查 GitHub 正式版本…";
+            Status = "正在检查正式版本：" + UpdateClient.ChannelName(Channel) + "…";
             return Begin(async token => {
                 UpdateRelease candidate = await check(token);
                 token.ThrowIfCancellationRequested();
+                CheckWarning = candidate == null ? null : candidate.CheckWarning;
                 if (candidate == null || candidate.Version == null || Normalize(candidate.Version) <= CurrentVersion)
                 {
                     Stage = UpdateStage.Current;
-                    Status = "当前版本 " + DisplayVersion(CurrentVersion) + " 已是最新，无需更新。";
+                    Status = String.IsNullOrEmpty(CheckWarning)
+                        ? "当前版本 " + DisplayVersion(CurrentVersion) + " 在已检查渠道中无需更新。"
+                        : "已完成可用渠道检查，暂未发现更新；还有渠道尚未确认。";
                     return;
                 }
                 Release = candidate;
@@ -124,6 +133,7 @@ namespace WechatMentions
             if (stopped || IsBusy || Release == null || prepared != null || InstallationCommitted)
                 return activeTask ?? Task.FromResult(0);
             UpdateRelease release = Release;
+            DownloadSource = release.Source;
             Stage = UpdateStage.Downloading;
             Progress = null;
             Status = "正在下载更新，可继续使用其他功能。";
@@ -131,13 +141,17 @@ namespace WechatMentions
                 IProgress<UpdateProgress> progress = new Progress<UpdateProgress>(value => {
                     if (stopped || Stage != UpdateStage.Downloading || token.IsCancellationRequested) return;
                     Progress = value;
+                    if (value.Source != UpdateChannel.Auto) DownloadSource = value.Source;
                     Status = value.Phase == "verifying" ? "正在校验完整更新包…"
-                        : value.Phase == "extracting" ? "正在核对并解压程序文件…" : "正在下载更新，可随时取消。";
+                        : value.Phase == "extracting" ? "正在核对并解压程序文件…"
+                        : value.Phase == "switching" ? "正在切换到 " + UpdateClient.SourceName(DownloadSource) + "，重新下载同一版本…"
+                        : "正在通过 " + UpdateClient.SourceName(DownloadSource) + " 下载更新，可随时取消。";
                     RaiseChanged();
                 });
                 prepared = await download(release, progress, token);
                 token.ThrowIfCancellationRequested();
                 if (prepared == null) throw new InvalidOperationException("未取得完整更新包。");
+                if (prepared.Source != UpdateChannel.Auto) DownloadSource = prepared.Source;
                 Stage = UpdateStage.Ready;
                 Status = "更新已下载并通过校验。点击“安装并重启”，确认后会结束本工具的读取与备份任务，再更新程序。";
             });
@@ -169,6 +183,20 @@ namespace WechatMentions
         {
             if (stopped) return;
             settings.AutoCheck = enabled;
+            SavePreferences();
+            RaiseChanged();
+        }
+
+        internal void SetChannel(UpdateChannel channel)
+        {
+            if (!CanChangeChannel || !Enum.IsDefined(typeof(UpdateChannel), channel) || settings.Channel == channel) return;
+            settings.Channel = channel;
+            Release = null;
+            Progress = null;
+            CheckWarning = null;
+            DownloadSource = UpdateChannel.Auto;
+            Stage = UpdateStage.Idle;
+            Status = "已选择 " + UpdateClient.ChannelName(channel) + "。点击“检查更新”获取该渠道的版本信息。";
             SavePreferences();
             RaiseChanged();
         }

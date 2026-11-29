@@ -10,6 +10,7 @@ namespace WechatMentions
     internal sealed class UpdateSettings
     {
         internal bool AutoCheck = true;
+        internal UpdateChannel Channel = UpdateChannel.Auto;
         internal DateTime? LastCheckUtc;
         internal string SkippedVersion;
         internal string LoadError;
@@ -18,6 +19,7 @@ namespace WechatMentions
         {
             public int Version { get; set; }
             public bool AutoCheck { get; set; }
+            public string Channel { get; set; }
             public string LastCheckUtc { get; set; }
             public string SkippedVersion { get; set; }
         }
@@ -41,8 +43,12 @@ namespace WechatMentions
                 Version skipped;
                 if (!String.IsNullOrEmpty(data.SkippedVersion) && !Version.TryParse(data.SkippedVersion, out skipped))
                     throw new FormatException();
+                UpdateChannel channel = UpdateChannel.Auto;
+                if (!String.IsNullOrEmpty(data.Channel) &&
+                    (!Enum.TryParse<UpdateChannel>(data.Channel, false, out channel) || !Enum.IsDefined(typeof(UpdateChannel), channel)))
+                    throw new FormatException();
                 return new UpdateSettings { AutoCheck = data.AutoCheck, LastCheckUtc = last,
-                    SkippedVersion = data.SkippedVersion };
+                    SkippedVersion = data.SkippedVersion, Channel = channel };
             }
             catch (FileNotFoundException) { return new UpdateSettings(); }
             catch (DirectoryNotFoundException) { return new UpdateSettings(); }
@@ -65,6 +71,7 @@ namespace WechatMentions
                 Directory.CreateDirectory(Path.GetDirectoryName(full));
                 temporary = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 var document = new Document { Version = 1, AutoCheck = AutoCheck,
+                    Channel = Channel.ToString(),
                     LastCheckUtc = LastCheckUtc.HasValue ? LastCheckUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture) : null,
                     SkippedVersion = SkippedVersion };
                 byte[] bytes = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer().Serialize(document));

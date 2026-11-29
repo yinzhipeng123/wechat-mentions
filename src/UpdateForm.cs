@@ -12,6 +12,7 @@ namespace WechatMentions
         private readonly TextBox status;
         private readonly ProgressBar progress;
         private readonly CheckBox automatic;
+        private readonly ComboBox channel;
         private readonly Button check;
         private readonly Button primary;
         private readonly Button cancel;
@@ -33,20 +34,23 @@ namespace WechatMentions
             Text = "检查更新";
             AccessibleName = "程序更新窗口";
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(760, 600);
-            MinimumSize = new Size(620, 500);
+            ClientSize = new Size(760, 660);
+            MinimumSize = new Size(620, 580);
             BackColor = WechatTheme.Page;
             ForeColor = WechatTheme.PrimaryText;
-            TableLayoutPanel root = new RoundedTableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8,
+            TableLayoutPanel root = new RoundedTableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9,
                 Padding = new Padding(16), AutoScroll = true };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 8; i++) root.RowStyles.Add(new RowStyle(i == 3 ? SizeType.Percent : SizeType.AutoSize, i == 3 ? 100 : 0));
+            for (int i = 0; i < 9; i++) root.RowStyles.Add(new RowStyle(i == 3 ? SizeType.Percent : SizeType.AutoSize, i == 3 ? 100 : 0));
             Label title = new CatTitleLabel { AutoSize = true, Text = "程序更新", Font = titleFont, Margin = new Padding(0, 0, 0, 10) };
             root.Controls.Add(title, 0, 0);
-            version = TextArea("更新版本与大小", 66);
+            version = TextArea("更新版本与大小", 88);
             root.Controls.Add(version, 0, 1);
             root.Controls.Add(new Label { AutoSize = true, Text = "版本说明", Margin = new Padding(0, 8, 0, 6) }, 0, 2);
             notes = TextArea("更新版本说明", 160);
+            // This is the flexible row: a fixed minimum would paint over the
+            // status row when the user shrinks the update window.
+            notes.MinimumSize = Size.Empty;
             notes.BorderStyle = BorderStyle.FixedSingle;
             notes.BackColor = WechatTheme.Card;
             notes.ScrollBars = ScrollBars.Vertical;
@@ -61,6 +65,18 @@ namespace WechatMentions
                 AccessibleName = "自动检查更新", Margin = new Padding(0, 8, 0, 8) };
             automatic.CheckedChanged += delegate { if (!rendering) controller.SetAutoCheck(automatic.Checked); };
             root.Controls.Add(automatic, 0, 6);
+            FlowLayoutPanel channels = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 0, 0, 8) };
+            channels.Controls.Add(new Label { Text = "更新渠道", AutoSize = true, Margin = new Padding(0, 5, 8, 0) });
+            channel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 270,
+                AccessibleName = "更新渠道", Margin = Padding.Empty };
+            foreach (UpdateChannel item in new[] { UpdateChannel.Auto, UpdateChannel.GitHub, UpdateChannel.Gitee })
+                channel.Items.Add(UpdateClient.ChannelName(item));
+            channel.SelectedIndexChanged += delegate {
+                if (!rendering && channel.SelectedIndex >= 0) controller.SetChannel((UpdateChannel)channel.SelectedIndex);
+            };
+            channels.Controls.Add(channel);
+            root.Controls.Add(channels, 0, 7);
             FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
             check = MakeButton("检查更新");
@@ -84,7 +100,7 @@ namespace WechatMentions
             skip.Click += delegate { controller.SkipVersion(); Hide(); };
             later.Click += delegate { Hide(); };
             actions.Controls.AddRange(new Control[] { check, primary, cancel, skip, later });
-            root.Controls.Add(actions, 0, 7);
+            root.Controls.Add(actions, 0, 8);
             Controls.Add(root);
             UiCopy.AttachTextControls(this);
             controller.Changed += Render;
@@ -131,12 +147,17 @@ namespace WechatMentions
             {
                 UpdateRelease release = controller.Release;
                 SetText(version, "当前版本：" + UpdateController.DisplayVersion(controller.CurrentVersion)
-                    + (release == null ? "\r\n更新来源：GitHub 正式发布版" : "\r\n新版本：" + UpdateController.DisplayVersion(release.Version)
-                    + "    下载大小：" + FormatSize(release.Package == null ? 0 : release.Package.Size)));
+                    + (release == null ? "\r\n更新渠道：" + UpdateClient.ChannelName(controller.Channel) : "\r\n新版本：" + UpdateController.DisplayVersion(release.Version)
+                    + "    下载大小：" + FormatSize(release.Package == null ? 0 : release.Package.Size)
+                    + "\r\n版本来源：" + UpdateClient.SourceName(release.Source)
+                    + (controller.DownloadSource == UpdateChannel.Auto ? "" : "    下载来源：" + UpdateClient.SourceName(controller.DownloadSource))));
                 SetText(notes, release == null ? "检查完成后将在这里显示新版本说明。"
                     : String.IsNullOrWhiteSpace(release.Notes) ? "此版本未提供更新说明。" : release.Notes);
-                SetText(status, controller.Status + (String.IsNullOrEmpty(controller.SettingsWarning) ? "" : "\r\n" + controller.SettingsWarning));
+                SetText(status, controller.Status + (String.IsNullOrEmpty(controller.CheckWarning) ? "" : "\r\n" + controller.CheckWarning)
+                    + (String.IsNullOrEmpty(controller.SettingsWarning) ? "" : "\r\n" + controller.SettingsWarning));
                 automatic.Checked = controller.AutoCheck;
+                channel.SelectedIndex = (int)controller.Channel;
+                channel.Enabled = controller.CanChangeChannel;
                 automatic.Enabled = !controller.InstallationCommitted;
                 check.Enabled = !controller.IsBusy && controller.Stage != UpdateStage.Ready && !controller.InstallationCommitted;
                 primary.Text = controller.Stage == UpdateStage.Ready ? "安装并重启" : "立即更新";

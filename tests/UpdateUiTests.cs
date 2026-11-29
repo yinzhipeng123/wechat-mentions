@@ -83,6 +83,7 @@ namespace WechatMentions
                 TestFailuresAndConcurrency();
                 TestDownloadAndInstall();
                 TestDownloadCancellation();
+                TestChannels();
                 TestForm();
                 Console.WriteLine("PASS: " + assertions + " update UI/settings/controller assertions (synthetic providers only).");
                 return 0;
@@ -95,18 +96,26 @@ namespace WechatMentions
         {
             string path = Path.Combine(directory, "update-settings.json");
             UpdateSettings settings = UpdateSettings.Load(path);
-            Check(settings.AutoCheck && settings.LastCheckUtc == null, "missing preferences enable automatic checks");
+            Check(settings.AutoCheck && settings.LastCheckUtc == null && settings.Channel == UpdateChannel.Auto, "missing preferences enable automatic checks and auto source");
             settings.AutoCheck = false;
+            settings.Channel = UpdateChannel.Gitee;
             settings.SkippedVersion = "0.7.0.0";
             settings.LastCheckUtc = new DateTime(2026, 11, 29, 1, 2, 3, DateTimeKind.Utc);
             string error;
             Check(settings.Save(path, out error) && error == null, "preferences save");
             UpdateSettings loaded = UpdateSettings.Load(path);
             Check(!loaded.AutoCheck && loaded.SkippedVersion == settings.SkippedVersion
-                && loaded.LastCheckUtc == settings.LastCheckUtc, "preferences roundtrip in UTC");
+                && loaded.LastCheckUtc == settings.LastCheckUtc && loaded.Channel == UpdateChannel.Gitee, "preferences roundtrip in UTC with channel");
             settings.AutoCheck = true;
             Check(settings.Save(path, out error) && UpdateSettings.Load(path).AutoCheck, "atomic replacement updates existing preferences");
             Check(Directory.GetFiles(directory, "*.tmp").Length == 0, "atomic writes leave no temporary settings");
+            File.WriteAllText(path, "{\"Version\":1,\"AutoCheck\":true,\"SkippedVersion\":\"0.7.1.0\"}");
+            loaded = UpdateSettings.Load(path);
+            Check(loaded.AutoCheck && loaded.Channel == UpdateChannel.Auto && loaded.SkippedVersion == "0.7.1.0" && loaded.LoadError == null,
+                "old preferences without channel migrate to auto without losing choices");
+            File.WriteAllText(path, "{\"Version\":1,\"AutoCheck\":true,\"Channel\":\"Untrusted\"}");
+            loaded = UpdateSettings.Load(path);
+            Check(!loaded.AutoCheck && loaded.Channel == UpdateChannel.Auto && loaded.LoadError != null, "invalid saved channel fails closed");
             File.WriteAllText(path, "{bad synthetic JSON");
             loaded = UpdateSettings.Load(path);
             Check(!loaded.AutoCheck && !String.IsNullOrEmpty(loaded.LoadError), "corrupt settings pause auto checks with warning");
@@ -224,15 +233,55 @@ namespace WechatMentions
         private static IEnumerable<Control> Descendants(Control parent)
         { foreach (Control child in parent.Controls) { yield return child; foreach (Control nested in Descendants(child)) yield return nested; } }
 
+        private static void TestChannels()
+        {
+            Harness h = new Harness(); h.Latest.Source = UpdateChannel.Gitee; h.Start();
+            h.Controller.SetChannel(UpdateChannel.Gitee);
+            Check(h.Settings.Channel == UpdateChannel.Gitee && h.Saves == 1 && h.Checks == 0, "channel saves without implicit request or download");
+            Wait(h.Controller.CheckAsync(true));
+            h.Controller.SetChannel(UpdateChannel.GitHub);
+            Check(h.Controller.Release == null && h.Controller.Stage == UpdateStage.Idle && h.Controller.Progress == null,
+                "changing source discards stale available release until recheck");
+            h.Controller.SetChannel((UpdateChannel)999);
+            Check(h.Controller.Channel == UpdateChannel.GitHub, "invalid channel cannot alter controller");
+            var checkedRelease = new TaskCompletionSource<UpdateRelease>();
+            h.Checking = token => checkedRelease.Task;
+            Task checking = h.Controller.CheckAsync(true);
+            h.Controller.SetChannel(UpdateChannel.Gitee);
+            Check(!h.Controller.CanChangeChannel && h.Controller.Channel == UpdateChannel.GitHub, "source cannot change during in-flight check");
+            checkedRelease.SetResult(h.Latest); Wait(checking);
+            Wait(h.Controller.DownloadAsync());
+            h.Controller.SetChannel(UpdateChannel.Gitee);
+            Check(!h.Controller.CanChangeChannel && h.Controller.Channel == UpdateChannel.GitHub, "source cannot change after package prepared");
+            Wait(h.Controller.StopAsync());
+
+            foreach (Version version in new Version[] { null, new Version(0, 5, 3) })
+            {
+                Harness partial = new Harness();
+                partial.Latest = new UpdateRelease { Version = version, CheckWarning = "合成 Gitee 尚未确认", Source = UpdateChannel.GitHub };
+                partial.Start(); Wait(partial.Controller.CheckAsync(true));
+                Check(partial.Controller.Release == null && partial.Controller.CheckWarning == partial.Latest.CheckWarning
+                    && partial.Controller.Status.Contains("尚未确认") && !partial.Controller.Status.Contains("已是最新"),
+                    "partial metadata failures never claim a globally latest version");
+                Wait(partial.Controller.StopAsync());
+            }
+        }
+
         private static void TestForm()
         {
             Harness h = new Harness(); h.Start(); Wait(h.Controller.CheckAsync(true));
             using (UpdateForm form = new UpdateForm(h.Controller))
             {
+                TextBox notes = Descendants(form).OfType<TextBox>().Single(control => control.AccessibleName == "更新版本说明");
+                TextBox status = Descendants(form).OfType<TextBox>().Single(control => control.AccessibleName == "更新状态");
                 form.Show(); Application.DoEvents();
                 foreach (Size size in new[] { form.Size, form.MinimumSize })
                 {
                     form.Size = size; form.PerformLayout(); Application.DoEvents();
+                    Rectangle notesBounds = notes.RectangleToScreen(notes.ClientRectangle);
+                    Rectangle statusBounds = status.RectangleToScreen(status.ClientRectangle);
+                    Check(notesBounds.Bottom <= statusBounds.Top && notes.ClientSize.Height >= notes.Font.Height * 2,
+                        "release notes retain two readable lines without overlapping status at normal/minimum size");
                     foreach (Button button in Descendants(form).OfType<Button>().Where(value => value.Visible))
                     {
                         Rectangle actual = button.RectangleToScreen(button.ClientRectangle), visible = actual;
@@ -243,13 +292,27 @@ namespace WechatMentions
                         Check(button.Font.SizeInPoints >= 10, "update actions use clear scalable font");
                     }
                 }
-                TextBox notes = Descendants(form).OfType<TextBox>().Single(control => control.AccessibleName == "更新版本说明");
-                Check(notes.ReadOnly && notes.Multiline && notes.Text.Contains("合成版本说明"), "release notes are selectable and copyable");
+                Check(notes.ReadOnly && notes.Multiline && notes.ScrollBars == ScrollBars.Vertical
+                    && notes.ContextMenuStrip != null && notes.Text.Contains("合成版本说明"),
+                    "release notes remain scrollable, selectable and copyable");
                 notes.Select(2, 5);
                 h.Controller.SetAutoCheck(false);
                 Check(notes.SelectionStart == 2 && notes.SelectionLength == 5, "unrelated render preserves selected release-note text");
                 h.Controller.SetAutoCheck(true);
                 Check(Descendants(form).OfType<CheckBox>().Single().Checked, "automatic check switch reflects settings");
+                ComboBox channels = Descendants(form).OfType<ComboBox>().Single(control => control.AccessibleName == "更新渠道");
+                Check(channels.Items.Count == 3 && channels.SelectedIndex == (int)UpdateChannel.Auto && channels.Enabled,
+                    "source selector offers automatic and two explicit sources");
+                channels.SelectedIndex = (int)UpdateChannel.Gitee; Application.DoEvents();
+                Check(h.Controller.Channel == UpdateChannel.Gitee && h.Controller.Release == null, "source selector saves and clears stale release");
+                var pending = new TaskCompletionSource<UpdateRelease>(); h.Checking = token => pending.Task;
+                Task checking = h.Controller.CheckAsync(true);
+                Check(!channels.Enabled, "source selector disabled during request");
+                h.Latest.Source = UpdateChannel.Gitee; pending.SetResult(h.Latest); Wait(checking);
+                TextBox version = Descendants(form).OfType<TextBox>().Single(control => control.AccessibleName == "更新版本与大小");
+                Check(channels.Enabled && version.Text.Contains("Gitee"), "version panel reports checked source");
+                Wait(h.Controller.DownloadAsync());
+                Check(!channels.Enabled, "source selector stays disabled for prepared update");
                 form.AllowClose = true; form.Close();
             }
             Wait(h.Controller.StopAsync());

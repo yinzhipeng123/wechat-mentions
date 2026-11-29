@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -133,6 +134,7 @@ namespace WechatMentions
             }
             foreach (string name in new[] { "statusHeadline", "statusDetail", "stateCaption", "replyDetail", "pageCaption" })
                 LabelFits(Field<Label>(form, name), context);
+            LabelFits(Named<LinkLabel>(form, "访问 TeamBotGo 官网"), context + " website");
             foreach (Label label in Descendants(form).OfType<Label>().Where(value =>
                 value.Text == "群聊" || value.Text.StartsWith("开始日期") || value.Text.StartsWith("结束日期")
                 || value.Text == "回复状态")) LabelFits(label, context + " filter caption");
@@ -168,6 +170,30 @@ namespace WechatMentions
                 + ", headerHeight=" + grid.ColumnHeadersHeight);
         }
 
+        private static void WebsiteEntry(HistoryForm form, List<ProcessStartInfo> launches)
+        {
+            LinkLabel website = Named<LinkLabel>(form, "访问 TeamBotGo 官网");
+            Check(launches.Count == 0, "constructing, showing and resizing the main window never opens the website");
+            Check(website.Text.Contains("TeamBotGo · 团队桌面工作空间") && website.Text.Contains("teambotgo.com"),
+                "website entry identifies the product and its destination");
+            Check(website.AccessibleRole == AccessibleRole.Link
+                && website.AccessibleDescription.Contains("https://teambotgo.com"), "website exposes an accessible destination");
+            Reach(website);
+            Check(website.TabStop && website.CanSelect && website.Focus(), "website link can receive keyboard focus");
+            typeof(LinkLabel).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(website, new object[] { new KeyEventArgs(Keys.Enter) });
+            Check(launches.Count == 1, "Enter activates the focused native website link once");
+            typeof(LinkLabel).GetMethod("OnLinkClicked", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(website, new object[] { new LinkLabelLinkClickedEventArgs(website.Links[0]) });
+            Check(launches.Count == 2, "pointer link activation opens the website once");
+            foreach (ProcessStartInfo launch in launches)
+                Check(launch.FileName == "https://teambotgo.com" && launch.UseShellExecute && launch.Verb == "open"
+                    && String.IsNullOrEmpty(launch.Arguments), "website opens exactly the HTTPS homepage in the system browser");
+            Check(Field<Label>(form, "statusDetail").ContextMenuStrip != null
+                && Named<TextBox>(form, "选中消息的完整正文").ContextMenuStrip != null,
+                "existing status and message text copy actions are preserved");
+        }
+
         private static void Screenshot(Form form, string suffix)
         {
             foreach (ScrollableControl scroll in Descendants(form).OfType<ScrollableControl>().Where(value => value.AutoScroll))
@@ -186,9 +212,10 @@ namespace WechatMentions
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                var websiteLaunches = new List<ProcessStartInfo>();
                 using (var comparison = new CommunicationForm(delegate { throw new InvalidOperationException("Layout test must not read a source."); },
                     delegate { return new DateTimeOffset(2026, 11, 28, 21, 30, 0, TimeSpan.FromHours(8)); }))
-                using (var form = new HistoryForm())
+                using (var form = new HistoryForm(websiteLaunches.Add))
                 {
                     comparison.AllowClose = true; comparison.ShowInTaskbar = false; comparison.Opacity = 0;
                     comparison.Show();
@@ -206,6 +233,7 @@ namespace WechatMentions
                     form.SetStatus(Status(true)); Drain();
                     FullControl(Field<Button>(form, "cancelButton"), "minimum refreshing");
                     LabelFits(Field<Label>(form, "statusDetail"), "minimum refreshing long status");
+                    WebsiteEntry(form, websiteLaunches);
                     form.Close(); comparison.Close();
                 }
                 Console.WriteLine("History layout tests passed: " + assertions + " assertions; synthetic data only.");
