@@ -10,7 +10,7 @@
 
 0.5.3 及更早版本需手动完成第一次升级：退出旧工具，完整解压新版后运行 `WechatMentions.exe`。保留所有随包文件，包括 `WechatMentions.Updater.exe`、`reader` 和 `SHA256.txt`。
 
-0.6.0、0.7.0、0.7.1 的在线更新只访问 GitHub，升级到 0.8 系列后才具备 Gitee 来源选择。0.8.0 公开发布后因慢速下载策略问题转为预发布，推荐使用 0.8.1。若旧版无法连接 GitHub，可从 [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases) 手动下载完整便携包，退出旧工具并解压到新目录运行；原有本机设置、回复标记和备份目录可继续使用。
+0.6.0 及更新版本可通过现有更新来源直接升级到 0.9.1，无需逐版安装。0.6.0、0.7.0、0.7.1 的在线更新只访问 GitHub；0.8.0 起可选择 Gitee。若旧版无法连接更新来源，可从 [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.9.1) 手动下载 `WechatMentions-0.9.1-win-x64.zip`，退出旧工具并解压到新目录运行；原有本机设置、回复标记和备份目录可继续使用。
 
 ## 来源选择与下载切换
 
@@ -57,13 +57,13 @@
 
 完整编译命令与环境见项目首页。构建输出主程序、独立更新器、读取/解码组件、使用说明、许可证和逐文件 `SHA256.txt`。
 
-0.8.0 与 0.8.1 均未修改 Python 读取组件。如果读取源码与构建依赖均未变化，且本机已有经过验证的完整读取组件缓存，可使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipReader` 复用它；主程序、更新器和 C# 测试仍重新编译执行。首次构建应使用完整命令；`-SkipReader` 不免除构建环境与第三方许可证要求。
+如果读取源码与构建依赖均未变化，且本机已有经过验证的完整读取组件缓存，可使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipReader` 复用它；主程序、更新器和 C# 测试仍重新编译执行。首次构建应使用完整命令；`-SkipReader` 不免除构建环境与第三方许可证要求。
 
 后续正式 Release 使用 `v主版本.次版本.修订号` 标签，同时上传以下两个资产，名称和版本严格对应：
 
 ```text
-WechatMentions-0.8.1-win-x64.zip
-WechatMentions-0.8.1-win-x64.zip.sha256
+WechatMentions-0.9.1-win-x64.zip
+WechatMentions-0.9.1-win-x64.zip.sha256
 ```
 
-这是 0.8.1 的命名示例，下一版本应同步替换版本号。便携 ZIP 根目录直接包含 EXE 和 `reader`，无需额外顶层文件夹。校验文件内容为 `SHA256值  ZIP文件名`，构建脚本自动生成。两个平台发布同一个已验证的 ZIP 和校验文件，保持标签、版本、文件名、大小及 SHA-256 一致；发布后分别验证匿名获取元数据及下载两个资产，再宣布对应来源可用。不要将本机运行配置、备份、聊天读取临时文件或测试目录加入发行清单。
+这是 0.9.1 的命名示例，下一版本应同步替换版本号。便携 ZIP 根目录直接包含 EXE 和 `reader`，无需额外顶层文件夹。校验文件内容为 `SHA256值  ZIP文件名`，构建脚本自动生成。两个平台发布同一个已验证的 ZIP 和校验文件，保持标签、版本、文件名、大小及 SHA-256 一致；发布后分别验证匿名获取元数据及下载两个资产，再宣布对应来源可用。不要将本机运行配置、备份、聊天读取临时文件或测试目录加入发行清单。
