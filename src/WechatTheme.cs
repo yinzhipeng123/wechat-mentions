@@ -77,60 +77,6 @@ namespace WechatMentions
         }
     }
 
-    // Keep the heading's text as a native Label so existing text-copy and
-    // accessibility helpers still expose it. Only the small badge is drawn.
-    internal class CatTitleLabel : Label
-    {
-        public CatTitleLabel()
-        {
-            Padding = new Padding(40, 0, 0, 0);
-            SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            float scale = e.Graphics.DpiX / 96F;
-            float size = Math.Min(30F * scale, ClientSize.Height - 2F);
-            if (size < 4) return;
-            GraphicsState saved = e.Graphics.Save();
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.TranslateTransform(1F, Math.Max(0, (ClientSize.Height - size) / 2F));
-            e.Graphics.ScaleTransform(size / 32F, size / 32F);
-            Color ink = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(164, 151, 124);
-            using (SolidBrush disc = new SolidBrush(SystemInformation.HighContrast ? SystemColors.Window : WechatTheme.CardSoft))
-            using (SolidBrush cat = new SolidBrush(ink))
-            using (SolidBrush cream = new SolidBrush(Color.FromArgb(250, 238, 209)))
-            using (SolidBrush green = new SolidBrush(WechatTheme.Accent))
-            {
-                e.Graphics.FillEllipse(disc, 0, 0, 32, 32);
-                e.Graphics.FillPolygon(cat, new PointF[] { new PointF(6, 16), new PointF(6, 5), new PointF(14, 11) });
-                e.Graphics.FillPolygon(cat, new PointF[] { new PointF(20, 10), new PointF(27, 6), new PointF(27, 19) });
-                e.Graphics.FillEllipse(cat, 5, 10, 23, 18);
-                e.Graphics.FillEllipse(cream, 16, 20, 7, 5);
-                e.Graphics.FillEllipse(cream, 10, 16, 3, 4);
-                e.Graphics.FillEllipse(cream, 21, 15, 3, 4);
-                if (!SystemInformation.HighContrast)
-                {
-                    using (Pen stripe = new Pen(Color.FromArgb(81, 74, 58), 1.3F) { LineJoin = LineJoin.Round })
-                    {
-                        e.Graphics.DrawLines(stripe, new[] { new PointF(12, 11), new PointF(13, 15),
-                            new PointF(16, 12), new PointF(19, 15), new PointF(20, 11) });
-                        e.Graphics.DrawLine(stripe, 6, 18, 9, 19);
-                        e.Graphics.DrawLine(stripe, 25, 18, 28, 17);
-                    }
-                    using (Brush pupil = new SolidBrush(Color.FromArgb(65, 61, 52)))
-                    {
-                        e.Graphics.FillEllipse(pupil, 11, 17, 1, 2);
-                        e.Graphics.FillEllipse(pupil, 22, 16, 1, 2);
-                    }
-                }
-                e.Graphics.FillEllipse(green, 24, 24, 7, 7);
-            }
-            e.Graphics.Restore(saved);
-        }
-    }
-
     internal class RoundedPanel : Panel
     {
         private int radius = WechatTheme.CornerRadius;

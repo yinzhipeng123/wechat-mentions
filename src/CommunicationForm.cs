@@ -75,7 +75,7 @@ namespace WechatMentions
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
-            root.Controls.Add(new CatTitleLabel { Text = "沟通助手", AutoSize = true, Font = titleFont, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
+            root.Controls.Add(new Label { Text = "沟通助手", AutoSize = true, Font = titleFont, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
 
             split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new Size(1100, 650),
                 FixedPanel = FixedPanel.Panel1, SplitterWidth = 8, SplitterDistance = 210, Panel1MinSize = 64, Panel2MinSize = 80,

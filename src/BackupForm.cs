@@ -97,7 +97,7 @@ namespace WechatMentions
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(layout);
-            layout.Controls.Add(new CatTitleLabel { Text = "文件与照片备份", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
+            layout.Controls.Add(new Label { Text = "文件与照片备份", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 8) }, 0, 0);
 
             controlSplit = Split("控制区与清单分隔条，上下拖动调整高度", new Size(1200, 720), 340);
             controlSplit.FixedPanel = FixedPanel.Panel1;

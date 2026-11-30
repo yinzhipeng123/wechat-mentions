@@ -26,27 +26,9 @@ namespace WechatMentions
             Directory.CreateDirectory(testRoot);
             try
             {
-                Assert(DisplayPolicy.ShouldShow(false, false, "Weixin"), "Weixin foreground");
-                Assert(DisplayPolicy.ShouldShow(false, false, "wechat"), "legacy process case-insensitive");
-                Assert(!DisplayPolicy.ShouldShow(false, false, "WeixinHelper"), "not a substring match");
-                Assert(!DisplayPolicy.ShouldShow(false, false, null), "unknown foreground hides");
-                Assert(DisplayPolicy.ShouldShow(true, false, "notepad"), "always-visible override");
-                Assert(DisplayPolicy.ShouldShow(false, true, null), "own panel foreground");
                 Assert(DisplayPolicy.Clamp(new Point(5000, 5000), new Size(66,66), new Rectangle(0,0,1920,1040)) == new Point(1854,974), "offscreen restore");
                 Assert(DisplayPolicy.Clamp(new Point(-3000,-900), new Size(66,66), new Rectangle(-1920,0,1920,1040)) == new Point(-1920,0), "negative monitor origin");
                 Assert(DisplayPolicy.Clamp(new Point(10,10), new Size(100,100), new Rectangle(0,0,50,50)) == new Point(0,0), "small screen bounds");
-                string path = Path.Combine(testRoot, "settings.ini");
-                AppSettings defaults = AppSettings.Load(path);
-                Assert(!defaults.AlwaysVisible && defaults.ButtonPosition == null, "missing settings defaults");
-                defaults.AlwaysVisible = true;
-                defaults.ButtonPosition = new Point(-1800, 500);
-                Assert(defaults.Save(path), "settings first save");
-                AppSettings restored = AppSettings.Load(path);
-                Assert(restored.AlwaysVisible && restored.ButtonPosition == defaults.ButtonPosition, "settings round trip");
-                restored.AlwaysVisible = false;
-                Assert(restored.Save(path) && !AppSettings.Load(path).AlwaysVisible, "atomic replace");
-                File.WriteAllText(path, "x=garbage\ny=500\nalwaysVisible=oops\n");
-                Assert(AppSettings.Load(path).ButtonPosition == null && !AppSettings.Load(path).AlwaysVisible, "corrupt settings recover");
                 SourceStatus unknown = SourceStatus.Unavailable("4.2.0.53", true);
                 Assert(unknown.State == "unavailable" && unknown.Coverage == "未验证" && unknown.LastSuccess == "尚无", "no false zero or coverage");
                 Assert(SourceStatus.Unavailable(null, false).Detail.Contains("未检测到"), "not running explained");
@@ -80,7 +62,7 @@ namespace WechatMentions
                 TestAccountSelectionUi();
                 TestSelectionGeneration();
                 TestQueuedAccountCancellation();
-                Console.WriteLine("PASS: " + assertions + " assertions (display, persistence, history filters, pagination, partial/unavailable UI, account clearing).");
+                Console.WriteLine("PASS: " + assertions + " assertions (window bounds, history filters, pagination, partial/unavailable UI, account clearing).");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

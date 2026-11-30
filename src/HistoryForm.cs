@@ -112,7 +112,7 @@ namespace WechatMentions
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
             Panel heading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            Label title = new CatTitleLabel { Text = "@我的历史消息", Font = titleFont, ForeColor = Ink, Margin = Padding.Empty };
+            Label title = new Label { Text = "@我的历史消息", Font = titleFont, ForeColor = Ink, Margin = Padding.Empty };
             title.Dock = DockStyle.Top;
             title.Height = 33;
             Label subtitle = MakeLabel("个人微信 · 本机处理 · 默认仅显示直接 @我", bodyFont, Muted);
@@ -323,20 +323,23 @@ namespace WechatMentions
             results.Controls.Add(detail, 0, 2);
             root.Controls.Add(results, 0, 4);
 
+            // Keep the website in the primary footer row so its height is reserved
+            // together with the action buttons, including when Windows scales text.
             TableLayoutPanel footerPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, ColumnCount = 2, RowCount = 2 };
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty,
+                Padding = new Padding(0, 8, 0, 0), ColumnCount = 2, RowCount = 1 };
             footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             footerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            footerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             FlowLayoutPanel footerActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty, TabIndex = 1 };
             Button backupButton = MakeButton("文件与照片备份");
             backupButton.AutoSize = true;
             backupButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             backupButton.Padding = new Padding(12, 5, 12, 5);
             backupButton.Margin = new Padding(6, 3, 0, 3);
             backupButton.AccessibleName = "文件与照片备份";
+            backupButton.TabIndex = 0;
             backupButton.Click += delegate { EventHandler handler = BackupRequested; if (handler != null) handler(this, EventArgs.Empty); };
             Button communicationButton = MakeButton("沟通助手");
             communicationButton.AutoSize = true;
@@ -344,6 +347,7 @@ namespace WechatMentions
             communicationButton.Padding = new Padding(12, 5, 12, 5);
             communicationButton.Margin = new Padding(6, 3, 0, 3);
             communicationButton.AccessibleName = "沟通助手";
+            communicationButton.TabIndex = 1;
             communicationButton.Click += delegate { EventHandler handler = CommunicationRequested; if (handler != null) handler(this, EventArgs.Empty); };
             Button updateButton = MakeButton("检查更新");
             updateButton.AutoSize = true;
@@ -351,12 +355,8 @@ namespace WechatMentions
             updateButton.Padding = new Padding(12, 5, 12, 5);
             updateButton.Margin = new Padding(6, 3, 0, 3);
             updateButton.AccessibleName = "检查更新";
+            updateButton.TabIndex = 2;
             updateButton.Click += delegate { EventHandler handler = UpdateRequested; if (handler != null) handler(this, EventArgs.Empty); };
-            Label footer = MakeLabel("拖动桌面宠物调整位置 · 关闭此窗口会收起面板 · 从托盘菜单退出程序", smallFont, Muted);
-            footer.Dock = DockStyle.Fill;
-            footer.TextAlign = ContentAlignment.MiddleLeft;
-            footer.AutoSize = true;
-            footerPanel.Controls.Add(footer, 0, 0);
             footerActions.Controls.Add(backupButton);
             footerActions.Controls.Add(communicationButton);
             footerActions.Controls.Add(updateButton);
@@ -371,8 +371,8 @@ namespace WechatMentions
                 LinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
                 ActiveLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : WechatTheme.PrimaryHover,
                 VisitedLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
-                LinkBehavior = LinkBehavior.AlwaysUnderline, TabStop = true,
-                Margin = new Padding(0, 4, 0, 0), Anchor = AnchorStyles.Left,
+                LinkBehavior = LinkBehavior.AlwaysUnderline, TabStop = true, TabIndex = 0,
+                Margin = new Padding(0, 3, 12, 3), Anchor = AnchorStyles.Left,
                 AccessibleName = "访问 TeamBotGo 官网",
                 AccessibleDescription = "在系统默认浏览器打开 https://teambotgo.com；按 Enter 访问。",
                 AccessibleRole = AccessibleRole.Link
@@ -383,8 +383,7 @@ namespace WechatMentions
                 catch (InvalidOperationException) { ShowWebsiteOpenError(); }
                 catch (System.Security.SecurityException) { ShowWebsiteOpenError(); }
             };
-            footerPanel.Controls.Add(website, 0, 1);
-            footerPanel.SetColumnSpan(website, 2);
+            footerPanel.Controls.Add(website, 0, 0);
             Load += delegate {
                 int minimumContentWidth = MinimumSize.Width - (Width - ClientSize.Width);
                 FitWorkingArea();

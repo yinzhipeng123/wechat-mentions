@@ -124,6 +124,7 @@ namespace WechatMentions
         {
             Rectangle area = Screen.FromControl(form).WorkingArea;
             Check(form.Width <= area.Width && form.Height <= area.Height, context + " window fits display work area");
+            FooterLayout(form, context);
             foreach (Button button in Descendants(form).OfType<Button>().Where(value => value.Visible))
             {
                 FullControl(button, context);
@@ -170,6 +171,33 @@ namespace WechatMentions
                 + ", headerHeight=" + grid.ColumnHeadersHeight);
         }
 
+        private static void FooterLayout(HistoryForm form, string context)
+        {
+            LinkLabel website = Named<LinkLabel>(form, "访问 TeamBotGo 官网");
+            Control[] footerControls = new Control[] { website, Named<Button>(form, "文件与照片备份"),
+                Named<Button>(form, "沟通助手"), Named<Button>(form, "检查更新") };
+            foreach (Control control in footerControls)
+            {
+                // Do not scroll the form to repair the layout before asserting:
+                // the promotion and actions must be visible as soon as it opens.
+                Rectangle actual = control.RectangleToScreen(control.ClientRectangle);
+                Rectangle visible = actual;
+                for (Control parent = control.Parent; parent != null; parent = parent.Parent)
+                    visible = Rectangle.Intersect(visible, parent.RectangleToScreen(parent.ClientRectangle));
+                Check(control.Visible && actual.Width > 0 && actual.Height > 0 && actual == visible,
+                    context + " footer is immediately visible in full: " + control.AccessibleName);
+                if (control != website)
+                    Check(!actual.IntersectsWith(website.RectangleToScreen(website.ClientRectangle)),
+                        context + " website and footer action do not overlap: " + control.AccessibleName);
+            }
+            Size websiteText = TextRenderer.MeasureText(website.Text, website.Font, Size.Empty,
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            Check(website.ClientSize.Width >= websiteText.Width && website.ClientSize.Height >= websiteText.Height,
+                context + " full product name and website fit on one line");
+            Check(!Descendants(form).Any(control => control.Text.Contains("宠物") || control.Text.Contains("小猫")
+                || control.GetType().Name == "CatTitleLabel"), context + " main window contains no pet text or title badge");
+        }
+
         private static void WebsiteEntry(HistoryForm form, List<ProcessStartInfo> launches)
         {
             LinkLabel website = Named<LinkLabel>(form, "访问 TeamBotGo 官网");
@@ -180,6 +208,10 @@ namespace WechatMentions
                 && website.AccessibleDescription.Contains("https://teambotgo.com"), "website exposes an accessible destination");
             Reach(website);
             Check(website.TabStop && website.CanSelect && website.Focus(), "website link can receive keyboard focus");
+            Check(form.SelectNextControl(website, true, true, true, false)
+                && Named<Button>(form, "文件与照片备份").Focused, "Tab moves from the website to the footer actions");
+            Check(form.SelectNextControl(Named<Button>(form, "文件与照片备份"), false, true, true, false)
+                && website.Focused, "Shift+Tab reaches the website from the footer actions");
             typeof(LinkLabel).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(website, new object[] { new KeyEventArgs(Keys.Enter) });
             Check(launches.Count == 1, "Enter activates the focused native website link once");
@@ -192,6 +224,16 @@ namespace WechatMentions
             Check(Field<Label>(form, "statusDetail").ContextMenuStrip != null
                 && Named<TextBox>(form, "选中消息的完整正文").ContextMenuStrip != null,
                 "existing status and message text copy actions are preserved");
+
+            int backupRequests = 0, communicationRequests = 0, updateRequests = 0;
+            form.BackupRequested += delegate { backupRequests++; };
+            form.CommunicationRequested += delegate { communicationRequests++; };
+            form.UpdateRequested += delegate { updateRequests++; };
+            Named<Button>(form, "文件与照片备份").PerformClick();
+            Named<Button>(form, "沟通助手").PerformClick();
+            Named<Button>(form, "检查更新").PerformClick();
+            Check(backupRequests == 1 && communicationRequests == 1 && updateRequests == 1,
+                "footer preserves backup, communication and update actions");
         }
 
         private static void Screenshot(Form form, string suffix)
@@ -199,7 +241,7 @@ namespace WechatMentions
             foreach (ScrollableControl scroll in Descendants(form).OfType<ScrollableControl>().Where(value => value.AutoScroll))
                 scroll.AutoScrollPosition = Point.Empty;
             Drain();
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history-layout-v052-" + suffix + ".png");
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history-layout-" + suffix + ".png");
             using (var bitmap = new Bitmap(form.Width, form.Height))
             { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size)); bitmap.Save(path, ImageFormat.Png); }
             Console.WriteLine("Screenshot: " + path);
@@ -224,6 +266,7 @@ namespace WechatMentions
                     form.SetHistory(Sample());
                     form.SetStatus(Status(false));
                     form.Show(); Drain();
+                    Size initialSize = form.Size;
                     Typography(form, comparison);
                     Layout(form, "default");
                     if (args.Contains("--screenshots")) Screenshot(form, "default");
@@ -234,6 +277,9 @@ namespace WechatMentions
                     FullControl(Field<Button>(form, "cancelButton"), "minimum refreshing");
                     LabelFits(Field<Label>(form, "statusDetail"), "minimum refreshing long status");
                     WebsiteEntry(form, websiteLaunches);
+                    form.SetStatus(Status(false));
+                    form.Size = initialSize; Drain();
+                    Layout(form, "restored after minimum");
                     form.Close(); comparison.Close();
                 }
                 Console.WriteLine("History layout tests passed: " + assertions + " assertions; synthetic data only.");

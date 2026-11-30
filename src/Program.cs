@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Threading;
@@ -12,8 +11,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.9.1.0")]
+[assembly: AssemblyFileVersion("0.9.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -63,33 +62,14 @@ namespace WechatMentions
 
     internal sealed class MentionsContext : ApplicationContext
     {
-        private readonly FloatingButtonForm floating;
         private readonly HistoryForm history;
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu;
-        private readonly ToolStripMenuItem alwaysItem;
-        private readonly ToolStripMenuItem wechatOnlyItem;
-        private readonly ToolStripMenuItem hiddenPetItem;
-        private readonly ToolStripMenuItem petEnabledItem;
-        private readonly ToolStripMenuItem petBubblesItem;
-        private readonly ToolStripMenuItem companionSceneItem;
-        private readonly ToolStripMenuItem typingSceneItem;
-        private readonly ToolStripMenuItem feedPetItem;
-        private readonly ToolStripMenuItem nestPetItem;
-        private readonly DesktopPetController pet;
-        private PetSettings petSettings;
-        private readonly PetSettingsForm petSettingsForm;
-        private readonly string petSettingsPath;
-        private readonly string petActivityPath;
-        private bool petSaveWarningShown;
         private readonly System.Windows.Forms.Timer timer;
         private readonly EventWaitHandle wake;
-        private readonly AppSettings settings;
-        private readonly string settingsPath;
         private readonly Icon appIcon;
         private bool exiting;
         private bool refreshing;
-        private readonly uint ownPid;
         private HistoryWorker reader;
         private HistoryResult lastResult;
         private ReaderSource resultSource;
@@ -115,15 +95,6 @@ namespace WechatMentions
         public MentionsContext(EventWaitHandle signal)
         {
             wake = signal;
-            ownPid = (uint)Process.GetCurrentProcess().Id;
-            settingsPath = Path.Combine(AppSettings.DirectoryPath, "settings.ini");
-            settings = AppSettings.Load(settingsPath);
-            petSettingsPath = Path.Combine(AppSettings.DirectoryPath, "pet-settings.json");
-            petActivityPath = Path.Combine(AppSettings.DirectoryPath, "pet-state.json");
-            petSettings = PetSettings.Load(petSettingsPath, File.Exists(settingsPath) ? settings : null);
-            settings.AlwaysVisible = petSettings.Visibility == PetVisibility.Always;
-            PetActivityState petActivity = PetActivityState.Load(petActivityPath);
-            pet = new DesktopPetController(petSettings, petActivity);
             appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             history = new HistoryForm();
             replyStates = new ReplyStateStore(ReplyStateStore.DefaultPath);
@@ -152,17 +123,9 @@ namespace WechatMentions
             backup.CheckRequested += delegate(string accountId) { backupScheduler.CheckNow(accountId); backupScheduler.Tick(refreshing || pendingRead || accountsLoading || communication.IsReading); };
             backup.CancelBackupRequested += delegate { backupScheduler.CancelCurrentCycle(); };
             communication.ReadRequested += delegate { backupScheduler.YieldToForeground(); };
-            floating = new FloatingButtonForm();
-            floating.ShowBubbles = petSettings.ShowBubbles;
-            floating.Scene = petSettings.Scene;
-            floating.SetPetState(pet.Current);
-            floating.RefreshStateRequested += delegate { if (!exiting) floating.SetPetState(pet.Tick()); };
-            petSettingsForm = new PetSettingsForm(ApplyPetSettings);
-            petSettingsForm.Icon = appIcon;
             history.Icon = appIcon;
             backup.Icon = appIcon;
             communication.Icon = appIcon;
-            floating.Icon = appIcon;
             menu = new ContextMenuStrip();
             menu.Items.Add("打开 @我 面板", null, delegate { OpenPanel(); });
             menu.Items.Add("文件与照片备份", null, delegate { OpenBackups(); });
@@ -170,45 +133,7 @@ namespace WechatMentions
             menu.Items.Add("检查更新", null, delegate { CheckForUpdates(); });
             menu.Items.Add("重新检测本机账号", null, delegate { LoadAccounts(); });
             menu.Items.Add(new ToolStripSeparator());
-            var petMenu = new ToolStripMenuItem("桌面宠物");
-            petEnabledItem = new ToolStripMenuItem("启用桌面宠物", null, delegate {
-                PetSettings proposed = petSettings.Copy();
-                proposed.Enabled = !proposed.Enabled;
-                ApplyPetSettings(proposed);
-            });
-            alwaysItem = new ToolStripMenuItem("始终显示在桌面", null, delegate { SetPetVisibility(PetVisibility.Always); });
-            wechatOnlyItem = new ToolStripMenuItem("仅微信或本工具前台显示", null, delegate { SetPetVisibility(PetVisibility.WhenWeChat); });
-            hiddenPetItem = new ToolStripMenuItem("隐藏宠物（保留托盘入口）", null, delegate { SetPetVisibility(PetVisibility.Hidden); });
-            petBubblesItem = new ToolStripMenuItem("显示问候和作息提醒", null, delegate {
-                PetSettings proposed = petSettings.Copy();
-                proposed.ShowBubbles = !proposed.ShowBubbles;
-                ApplyPetSettings(proposed);
-            });
-            companionSceneItem = new ToolStripMenuItem("日常陪伴", null, delegate { SetPetScene(PetScene.Companion); });
-            typingSceneItem = new ToolStripMenuItem("同步打字", null, delegate { SetPetScene(PetScene.Typing); });
-            petMenu.DropDownItems.AddRange(new ToolStripItem[] { petEnabledItem, new ToolStripSeparator(),
-                alwaysItem, wechatOnlyItem, hiddenPetItem, new ToolStripSeparator(),
-                companionSceneItem, typingSceneItem, new ToolStripSeparator(), petBubblesItem });
-            petMenu.DropDownItems.Add("宠物设置…", null, delegate { if (!exiting) petSettingsForm.Open(petSettings); });
-            menu.Items.Add(petMenu);
-            feedPetItem = new ToolStripMenuItem("喂食小猫", null, delegate { FeedPet(); });
-            nestPetItem = new ToolStripMenuItem("让小猫回窝", null, delegate { ReturnPetToNest(); });
-            menu.Items.Add(feedPetItem);
-            menu.Items.Add(nestPetItem);
-            menu.Items.Add("重置宠物位置", null, delegate {
-                floating.Location = DefaultPosition();
-                settings.ButtonPosition = floating.Location;
-                SaveSettings();
-                OpenPanel();
-            });
-            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { ExitThread(); });
-            floating.ContextMenuStrip = menu;
-            floating.InteractRequested += delegate { InteractWithPet(); };
-            floating.PositionChanged += delegate {
-                settings.ButtonPosition = floating.Location;
-                SaveSettings();
-            };
             history.RefreshRequested += delegate { RefreshStatus(); };
             history.CancelRequested += delegate { CancelRead(); };
             history.AccountSelectionChanged += delegate { SelectAccount(); };
@@ -218,26 +143,10 @@ namespace WechatMentions
             history.UpdateRequested += delegate { CheckForUpdates(); };
             tray = new NotifyIcon { Icon = appIcon, Text = "@我 · 历史提及汇总", ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += delegate { OpenPanel(); };
-            if (!File.Exists(petSettingsPath))
-            {
-                string initialPetError;
-                if (!petSettings.Save(petSettingsPath, out initialPetError))
-                    tray.ShowBalloonTip(4000, "宠物设置未保存", initialPetError, ToolTipIcon.Warning);
-            }
-            pet.StateChanged += delegate { SavePetActivity(); };
-            pet.ReminderRaised += ShowPetReminder;
-            RefreshPetMenu();
-            // The pet uses explicit DPI sizing. Its deferred native presentation
-            // rechecks the surface size and working area after handle creation.
-            IntPtr ignored = floating.Handle;
-            floating.Location = settings.ButtonPosition.HasValue
-                ? NativeMethods.ClampToWorkingArea(settings.ButtonPosition.Value, floating.Size) : DefaultPosition();
             timer = new System.Windows.Forms.Timer { Interval = 300 };
             timer.Tick += delegate {
                 if (exiting) return;
                 if (wake.WaitOne(0)) OpenPanel();
-                floating.SetPetState(pet.Tick());
-                UpdateVisibility();
                 CheckIdentity();
                 backupScheduler.Tick(refreshing || pendingRead || accountsLoading || communication.IsReading);
                 updates.Tick();
@@ -248,117 +157,6 @@ namespace WechatMentions
             if (replyStates.Error != null) tray.ShowBalloonTip(5000, "手动标记读取失败", replyStates.Error, ToolTipIcon.Warning);
             if (!String.IsNullOrEmpty(backupSettings.LoadError)) tray.ShowBalloonTip(5000, "备份配置读取失败，已暂停", backupSettings.LoadError, ToolTipIcon.Warning);
             if (!String.IsNullOrEmpty(updateSettings.LoadError)) tray.ShowBalloonTip(5000, "自动更新检查已暂停", updateSettings.LoadError, ToolTipIcon.Warning);
-            if (!String.IsNullOrEmpty(petSettings.LoadError) || !String.IsNullOrEmpty(petActivity.LoadError))
-                tray.ShowBalloonTip(5000, "宠物设置提示", petSettings.LoadError ?? petActivity.LoadError, ToolTipIcon.Warning);
-        }
-
-        private bool ApplyPetSettings(PetSettings proposed)
-        {
-            if (exiting) return false;
-            string error;
-            if (!proposed.Save(petSettingsPath, out error))
-            {
-                tray.ShowBalloonTip(4000, "宠物设置未保存", error, ToolTipIcon.Warning);
-                return false;
-            }
-            petSettings = proposed.Copy();
-            pet.Configure(petSettings);
-            floating.ShowBubbles = petSettings.ShowBubbles;
-            floating.Scene = petSettings.Scene;
-            floating.SetPetState(pet.Current);
-            // Preserve the old preference for users who later run an earlier version.
-            settings.AlwaysVisible = petSettings.Visibility == PetVisibility.Always;
-            SaveSettings();
-            RefreshPetMenu();
-            UpdateVisibility();
-            return true;
-        }
-
-        private void SetPetVisibility(PetVisibility visibility)
-        {
-            PetSettings proposed = petSettings.Copy();
-            proposed.Visibility = visibility;
-            ApplyPetSettings(proposed);
-        }
-
-        private void SetPetScene(PetScene scene)
-        {
-            PetSettings proposed = petSettings.Copy();
-            proposed.Scene = scene;
-            ApplyPetSettings(proposed);
-        }
-
-        private void RefreshPetMenu()
-        {
-            petEnabledItem.Checked = petSettings.Enabled;
-            alwaysItem.Checked = petSettings.Visibility == PetVisibility.Always;
-            wechatOnlyItem.Checked = petSettings.Visibility == PetVisibility.WhenWeChat;
-            hiddenPetItem.Checked = petSettings.Visibility == PetVisibility.Hidden;
-            petBubblesItem.Checked = petSettings.ShowBubbles;
-            companionSceneItem.Checked = petSettings.Scene == PetScene.Companion;
-            typingSceneItem.Checked = petSettings.Scene == PetScene.Typing;
-            feedPetItem.Enabled = nestPetItem.Enabled = petSettings.Enabled;
-        }
-
-        private void SavePetActivity()
-        {
-            if (exiting) return;
-            string error;
-            if (!pet.Activity.Save(petActivityPath, out error) && !petSaveWarningShown)
-            {
-                petSaveWarningShown = true;
-                tray.ShowBalloonTip(4000, "宠物进度未保存", error, ToolTipIcon.Warning);
-            }
-        }
-
-        private void ShowPetReminder(object sender, PetReminderEventArgs e)
-        {
-            if (exiting || !petSettings.Enabled || !petSettings.ShowBubbles) return;
-            floating.ShowMessage(e.Message, 15);
-            if (!floating.Visible) tray.ShowBalloonTip(5000, "小猫提醒", e.Message, ToolTipIcon.Info);
-        }
-
-        private void InteractWithPet()
-        {
-            if (exiting || !petSettings.Enabled) return;
-            DesktopPetSnapshot current = pet.Tick();
-            if (current.VisualState == DesktopPetVisualState.Sleeping)
-            {
-                floating.SetPetState(pet.Click());
-                floating.ShowMessage("喵，见到你真好！陪你 " +
-                    Math.Ceiling(petSettings.CompanionSeconds / 60.0).ToString("0") + " 分钟再回窝。", 10);
-            }
-            else OpenPanel();
-        }
-
-        private void FeedPet()
-        {
-            if (exiting || !petSettings.Enabled) return;
-            DesktopPetSnapshot fed = pet.Feed();
-            floating.SetPetState(fed);
-            floating.ShowMessage(fed.Overlay == DesktopPetOverlay.Feeding ? "谢谢你，吃饱啦！" : "肚子饱饱的，下一餐再叫你喵。", 8);
-        }
-
-        private void ReturnPetToNest()
-        {
-            if (exiting || !petSettings.Enabled) return;
-            floating.SetPetState(pet.ReturnToNest());
-            floating.ShowMessage("我回窝休息啦，点我还能叫醒我。", 8);
-        }
-
-        private Point DefaultPosition()
-        {
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            return NativeMethods.ClampToWorkingArea(new Point(area.Right - floating.Width - 24,
-                area.Top + area.Height / 2 - floating.Height / 2), floating.Size);
-        }
-
-        private void SaveSettings()
-        {
-            if (!settings.Save(settingsPath))
-            {
-                tray.ShowBalloonTip(3500, "设置未保存", "当前位置或显示选项仅在本次运行有效。请检查本机设置目录是否可写。", ToolTipIcon.Warning);
-            }
         }
 
         private void OpenPanel()
@@ -369,7 +167,6 @@ namespace WechatMentions
             history.Location = NativeMethods.ClampToWorkingArea(history.Location, history.Size);
             history.Activate();
             NativeMethods.SetForegroundWindow(history.Handle);
-            UpdateVisibility();
         }
 
         private void OpenBackups()
@@ -377,14 +174,12 @@ namespace WechatMentions
             if (exiting) return;
             backup.OpenFor(history.SelectedAccountId);
             backup.ShowSchedule(backupScheduler.Statuses, backupScheduler.IsRunning, backupScheduler.NextCheck);
-            UpdateVisibility();
         }
 
         private void OpenCommunications()
         {
             if (exiting) return;
             communication.OpenFor(history.SelectedAccountId);
-            UpdateVisibility();
         }
 
         private async void CheckForUpdates()
@@ -665,39 +460,16 @@ namespace WechatMentions
             tray.Text = "@我 · 等待重新读取";
         }
 
-        private void UpdateVisibility()
-        {
-            if (exiting) return;
-            uint pid;
-            NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out pid);
-            string processName = null;
-            if (pid != 0 && pid != ownPid && petSettings.Visibility == PetVisibility.WhenWeChat)
-            {
-                try { using (Process process = Process.GetProcessById((int)pid)) processName = process.ProcessName; }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception) { }
-            }
-            bool visible = PetDisplayPolicy.ShouldShow(petSettings, pid == ownPid, processName, floating.Capture || menu.Visible);
-            // Keep a drag or menu interaction alive even if the foreground process changes.
-            Point clipped = NativeMethods.ClampToWorkingArea(floating.Location, floating.Size);
-            if (floating.Location != clipped) floating.Location = clipped;
-            if (visible && !floating.Visible) floating.Show();
-            else if (!visible && floating.Visible) floating.Hide();
-        }
-
         protected override async void ExitThreadCore()
         {
             if (exiting) return;
             exiting = true;
             // Stop new UI requests before StopAsync captures each view's tasks.
-            history.Enabled = backup.Enabled = communication.Enabled = floating.Enabled = false;
-            petSettingsForm.Enabled = false;
+            history.Enabled = backup.Enabled = communication.Enabled = false;
             menu.Enabled = false;
             if (reader != null) reader.Cancel();
             if (accountCancellation != null) accountCancellation.Cancel();
             timer.Stop();
-            pet.Stop();
             Task<HistoryResult> reading = activeReadTask;
             Task<AccountCatalog> discovering = activeAccountTask;
             Task stopBackups = backupScheduler.StopAsync();
@@ -708,7 +480,6 @@ namespace WechatMentions
             try { if (discovering != null) await discovering; } catch (Exception) { }
             await Task.WhenAll(stopBackups, stopViews, stopCommunications, stopUpdates);
             tray.Visible = false;
-            floating.Close();
             history.AllowClose = true;
             history.Close();
             backup.AllowClose = true;
@@ -717,8 +488,6 @@ namespace WechatMentions
             communication.Close();
             updateForm.AllowClose = true;
             updateForm.Close();
-            petSettingsForm.AllowClose = true;
-            petSettingsForm.Close();
             base.ExitThreadCore();
         }
 
@@ -727,8 +496,7 @@ namespace WechatMentions
             if (disposing)
             {
                 timer.Dispose(); tray.Dispose(); menu.Dispose();
-                pet.Dispose(); petSettingsForm.Dispose();
-                floating.Dispose(); history.Dispose(); backup.Dispose(); communication.Dispose(); updateForm.Dispose(); appIcon.Dispose();
+                history.Dispose(); backup.Dispose(); communication.Dispose(); updateForm.Dispose(); appIcon.Dispose();
             }
             base.Dispose(disposing);
         }

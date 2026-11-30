@@ -29,9 +29,9 @@ namespace WechatMentions
             float scale = dpi / 96F;
             using (Font body = WechatTheme.BodyFont())
             using (Form host = new Form { Font = body, BackColor = WechatTheme.Page, ShowInTaskbar = false, Opacity = 0 })
-            using (RoundedButton button = new RoundedButton { Text = "保存宠物设置", AccessibleName = "保存宠物设置", Primary = true })
+            using (RoundedButton button = new RoundedButton { Text = "保存设置", AccessibleName = "保存设置", Primary = true })
             using (RoundedPanel panel = new RoundedPanel { BackColor = WechatTheme.CardSoft })
-            using (CatTitleLabel heading = new CatTitleLabel { Text = "沟通助手", AutoSize = true })
+            using (Label heading = new Label { Text = "沟通助手", AutoSize = true })
             {
                 host.Controls.Add(button);
                 host.Controls.Add(panel);
@@ -44,7 +44,7 @@ namespace WechatMentions
                 button.Click += delegate { clicks++; };
                 button.PerformClick();
                 Check(clicks == 1, "rounded button retains native click behavior");
-                Check(button.TabStop && button.AccessibleName == "保存宠物设置", "rounded button retains keyboard focus and accessible name");
+                Check(button.TabStop && button.AccessibleName == "保存设置", "rounded button retains keyboard focus and accessible name");
                 using (Bitmap image = Paint(button, dpi, "OnPaint"))
                 {
                     Check(image.GetPixel(0, 0).ToArgb() == WechatTheme.Page.ToArgb(), "button rounded corner exposes parent at DPI " + dpi);
@@ -63,9 +63,7 @@ namespace WechatMentions
                 }
                 UiCopy.AttachTextControls(host);
                 Check(heading.Text == "沟通助手" && heading.ContextMenuStrip != null,
-                    "decorated heading retains original text and copy menu");
-                Check(heading.GetPreferredSize(Size.Empty).Width > TextRenderer.MeasureText(heading.Text, heading.Font).Width,
-                    "heading reserves room for badge without hiding text");
+                    "heading retains original text and copy menu");
                 host.Close();
             }
         }

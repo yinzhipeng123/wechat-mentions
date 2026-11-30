@@ -42,7 +42,7 @@ namespace WechatMentions
                 Padding = new Padding(16), AutoScroll = true };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (int i = 0; i < 9; i++) root.RowStyles.Add(new RowStyle(i == 3 ? SizeType.Percent : SizeType.AutoSize, i == 3 ? 100 : 0));
-            Label title = new CatTitleLabel { AutoSize = true, Text = "程序更新", Font = titleFont, Margin = new Padding(0, 0, 0, 10) };
+            Label title = new Label { AutoSize = true, Text = "程序更新", Font = titleFont, Margin = new Padding(0, 0, 0, 10) };
             root.Controls.Add(title, 0, 0);
             version = TextArea("更新版本与大小", 88);
             root.Controls.Add(version, 0, 1);
