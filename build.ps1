@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compilerPath)) { throw '需要 Windows x64 和 .NET Framework 4.8 编译器。' }
-$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.9.1'
+$releaseDir = Join-Path $projectRoot 'dist\WechatMentions-0.10.0'
 $testDir = Join-Path $projectRoot 'build'
 New-Item -ItemType Directory -Path $releaseDir, $testDir -Force | Out-Null
 & (Join-Path $projectRoot 'scripts\prepare_ffmpeg.ps1')
@@ -36,10 +36,10 @@ if ($LASTEXITCODE -ne 0) { throw '更新程序编译失败。' }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\app.config') -Destination ($exePath + '.config') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\app.config') -Destination ($updaterPath + '.config') -Force
 if (-not $SkipTests) {
-    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle','BackupLayout','BackupColumnFilter','Communication','CommunicationWorker','UiCopy','HistoryLayout','UpdateDownload','UpdateInstaller','UpdateUi','UiTheme')) {
+    foreach ($suite in @('Core','Reply','Backup','ProcessLifecycle','BackupLayout','BackupColumnFilter','Communication','CommunicationWorker','UiCopy','HistoryLayout','UpdateDownload','UpdateInstaller','UpdateUi','UiTheme','StartupRegistration','StartupUi')) {
         $testExe = Join-Path $testDir ('WechatMentions.' + $suite + '.Tests.exe')
         $testArguments = @()
-        if ($suite -in @('BackupLayout','BackupColumnFilter','Communication','UiCopy','HistoryLayout','UpdateUi','UiTheme')) { $testArguments += "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" }
+        if ($suite -in @('BackupLayout','BackupColumnFilter','Communication','UiCopy','HistoryLayout','UpdateUi','UiTheme','StartupUi')) { $testArguments += "/win32manifest:$(Join-Path $projectRoot 'src\app.manifest')" }
         & $compilerPath @common @testArguments '/target:exe' ('/main:WechatMentions.' + $suite + 'Tests') "/out:$testExe" @sourcePaths (Join-Path $projectRoot ('tests\' + $suite + 'Tests.cs'))
         if ($LASTEXITCODE -ne 0) { throw '测试编译失败。' }
         & $testExe
@@ -86,7 +86,7 @@ foreach ($document in @('reply-status-adapter.md','attachment-adapter.md','backu
 }
 $releaseNotesDir = Join-Path $docsDir 'releases'
 New-Item -ItemType Directory -Path $releaseNotesDir -Force | Out-Null
-foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md','v0.4.1.md','v0.4.2.md','v0.5.0.md','v0.5.1.md','v0.5.2.md','v0.5.3.md','v0.6.0.md','v0.7.0.md','v0.7.1.md','v0.8.0.md','v0.8.1.md','v0.9.0.md','v0.9.1.md')) {
+foreach ($releaseNotes in @('v0.3.0.md','v0.4.0.md','v0.4.1.md','v0.4.2.md','v0.5.0.md','v0.5.1.md','v0.5.2.md','v0.5.3.md','v0.6.0.md','v0.7.0.md','v0.7.1.md','v0.8.0.md','v0.8.1.md','v0.9.0.md','v0.9.1.md','v0.10.0.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot ('docs\releases\' + $releaseNotes)) -Destination $releaseNotesDir -Force
 }
 foreach ($package in @('cryptography','zstandard','cffi','pycparser','pyinstaller')) {
@@ -110,7 +110,7 @@ $fileHashes = @(Get-ChildItem -LiteralPath $releaseDir -Recurse -File | Where-Ob
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.FullName.Substring($releaseDir.Length + 1).Replace('\','/')
 })
 [System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256.txt'), ($fileHashes -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.9.1-win-x64.zip'
+$zipPath = Join-Path $projectRoot 'dist\WechatMentions-0.10.0-win-x64.zip'
 Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText(($zipPath + '.sha256'), $zipHash + '  ' + [System.IO.Path]::GetFileName($zipPath) + "`r`n", [System.Text.Encoding]::ASCII)

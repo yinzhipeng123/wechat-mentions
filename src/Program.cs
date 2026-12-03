@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.9.1.0")]
-[assembly: AssemblyFileVersion("0.9.1.0")]
+[assembly: AssemblyVersion("0.10.0.0")]
+[assembly: AssemblyFileVersion("0.10.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -20,11 +20,12 @@ namespace WechatMentions
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (UpdateInstaller.TryRecoverPendingInstall(AppDomain.CurrentDomain.BaseDirectory)) return;
+            bool startupLaunch = IsStartupLaunch(args);
             string scope = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
             using (Mutex mutex = new Mutex(false, @"Local\WechatMentions.Entry." + scope))
             {
@@ -32,25 +33,49 @@ namespace WechatMentions
                 // for restart. Object existence does not mean an app is running.
                 if (!TryAcquireInstanceMutex(mutex))
                 {
-                    // The first process may still be initializing its wake event.
-                    for (int retry = 0; retry < 20; retry++)
-                    {
-                        try {
-                            using (EventWaitHandle signal = EventWaitHandle.OpenExisting(@"Local\WechatMentions.Open." + scope)) signal.Set();
-                            return;
-                        }
-                        catch (WaitHandleCannotBeOpenedException) { Thread.Sleep(50); }
-                    }
-                    MessageBox.Show("程序已经在运行，请从系统托盘打开 @我 面板。", "@我", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (!NotifyExistingInstance(startupLaunch, scope))
+                        MessageBox.Show("程序已经在运行，请从系统托盘打开 @我 面板。", "@我", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 try
                 {
                     using (EventWaitHandle signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WechatMentions.Open." + scope))
-                    using (MentionsContext context = new MentionsContext(signal)) Application.Run(context);
+                    using (MentionsContext context = new MentionsContext(signal, startupLaunch)) Application.Run(context);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
+        }
+
+        internal static bool IsStartupLaunch(string[] args)
+        {
+            return args != null && args.Any(argument =>
+                String.Equals(argument, StartupManager.StartupArgument, StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static bool NotifyExistingInstance(bool startupLaunch, string scope)
+        {
+            // A login-start invocation must not interrupt an already running
+            // session. Normal launches wait briefly for its wake event to exist.
+            if (startupLaunch) return true;
+            for (int retry = 0; retry < 20; retry++)
+            {
+                try {
+                    using (EventWaitHandle signal = EventWaitHandle.OpenExisting(@"Local\WechatMentions.Open." + scope)) signal.Set();
+                    return true;
+                }
+                catch (WaitHandleCannotBeOpenedException) { Thread.Sleep(50); }
+            }
+            return false;
+        }
+
+        internal static void PrepareInitialPanel(Form panel, bool startupLaunch, Action openPanel)
+        {
+            if (panel == null) throw new ArgumentNullException("panel");
+            if (openPanel == null) throw new ArgumentNullException("openPanel");
+            // Establish an HWND on the UI thread even when starting hidden, so
+            // reader progress can use BeginInvoke before the first tray click.
+            if (panel.Handle == IntPtr.Zero) throw new InvalidOperationException("无法创建主面板窗口。");
+            if (!startupLaunch) openPanel();
         }
 
         internal static bool TryAcquireInstanceMutex(Mutex mutex)
@@ -92,7 +117,10 @@ namespace WechatMentions
         private readonly UpdateController updates;
         private readonly UpdateForm updateForm;
 
-        public MentionsContext(EventWaitHandle signal)
+        public MentionsContext(EventWaitHandle signal) : this(signal, false)
+        { }
+
+        public MentionsContext(EventWaitHandle signal, bool startupLaunch)
         {
             wake = signal;
             appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -132,6 +160,10 @@ namespace WechatMentions
             menu.Items.Add("沟通助手", null, delegate { OpenCommunications(); });
             menu.Items.Add("检查更新", null, delegate { CheckForUpdates(); });
             menu.Items.Add("重新检测本机账号", null, delegate { LoadAccounts(); });
+            StartupMenuController startupMenu = new StartupMenuController(new StartupManager(Application.ExecutablePath),
+                error => MessageBox.Show(history, error, "开机自启动设置", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            menu.Items.Add(startupMenu.Item);
+            menu.Opening += delegate { startupMenu.Refresh(); };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { ExitThread(); });
             history.RefreshRequested += delegate { RefreshStatus(); };
@@ -152,7 +184,7 @@ namespace WechatMentions
                 updates.Tick();
             };
             timer.Start();
-            OpenPanel();
+            Program.PrepareInitialPanel(history, startupLaunch, OpenPanel);
             LoadAccounts();
             if (replyStates.Error != null) tray.ShowBalloonTip(5000, "手动标记读取失败", replyStates.Error, ToolTipIcon.Warning);
             if (!String.IsNullOrEmpty(backupSettings.LoadError)) tray.ShowBalloonTip(5000, "备份配置读取失败，已暂停", backupSettings.LoadError, ToolTipIcon.Warning);

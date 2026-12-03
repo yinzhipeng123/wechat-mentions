@@ -2,7 +2,7 @@
 
 Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系人，并备份文件与照片。
 
-**当前稳定版：0.9.1｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
+**当前稳定版：0.10.0｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
 
 ## 功能
 
@@ -17,10 +17,11 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 | 筛选与复制 | 按账号、群聊、日期、状态筛选；备份表格支持逐列输入筛选，右键复制完整姓名、单元格、整行或选择文字。 |
 | 绿色界面 | 统一绿色主题、圆角按钮与卡片；保留可复制文字、调节列宽和 Windows 显示缩放，主面板与托盘提供功能入口。 |
 | 在线更新 | 自动比较 GitHub / Gitee 正式版本，也可固定选择来源；确认后下载、校验、安装并重启，保留本机设置和备份。 |
+| 开机自启动（0.10.0） | 可从托盘菜单开启或关闭当前 Windows 用户的登录启动；开启后静默驻留托盘，不会自动弹出主窗口。 |
 
 ## 下载与使用
 
-下载 **0.9.1 稳定版**：[GitHub Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.9.1) · [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.9.1)。选择 **`WechatMentions-0.9.1-win-x64.zip`**。项目仓库：[GitHub](https://github.com/yinzhipeng123/wechat-mentions) · [Gitee](https://gitee.com/yinzhipeng123/wechat-mentions)。
+下载 **0.10.0 稳定版**：[GitHub Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.0) · [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.0)。选择 **`WechatMentions-0.10.0-win-x64.zip`**。项目仓库：[GitHub](https://github.com/yinzhipeng123/wechat-mentions) · [Gitee](https://gitee.com/yinzhipeng123/wechat-mentions)。
 
 1. 完整解压，保留 `reader` 等文件夹，双击 `WechatMentions.exe`；运行不需要安装 Python。
 2. 登录电脑版微信，选择对应账号，读取历史 @我；点击“沟通助手”读取待回复统计。
@@ -28,7 +29,7 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 
 **0.5.3 及更早版本首次升级需手动下载**：从旧版工具的托盘菜单选择“退出”，完整解压新版后运行。已有设置、手动标记和备份可以继续使用。
 
-**0.6.0 及更新版本可点击“检查更新”直接升级到 0.9.1**，保留本机设置、回复标记和备份。0.6.0、0.7.0、0.7.1 通过 GitHub 升级；0.8.0 起可选择“自动 / GitHub / Gitee”。若旧版下载不便，也可手动下载完整便携包，退出旧工具后解压运行。详见 [在线更新](docs/online-updates.md)。
+**0.6.0 及更新版本可点击“检查更新”直接升级到 0.10.0**，保留本机设置、回复标记和备份。0.6.0、0.7.0、0.7.1 通过 GitHub 升级；0.8.0 起可选择“自动 / GitHub / Gitee”。若旧版下载不便，也可手动下载完整便携包，退出旧工具后解压运行。详见 [在线更新](docs/online-updates.md)。
 
 仅覆盖本机保存且可读取的历史。已过期且本机无副本的附件无法恢复；缩略图不算完整照片备份。沟通助手的新消息和回复状态需点击“刷新统计”更新，无法确认的记录会提示“需核实”。目前只支持上述微信版本。
 
@@ -52,16 +53,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 默认构建会运行测试、编译主程序和更新程序、打包读取组件并准备图片解码组件。首次构建需要联网安装依赖和下载固定版本的 FFmpeg，请使用上方完整构建命令。
 
-在 0.9.1 源码目录构建成功后得到以下文件；其他版本按其构建脚本中的版本号输出：
+在 0.10.0 源码目录构建成功后得到以下文件；其他版本按其构建脚本中的版本号输出：
 
 ```text
-dist/WechatMentions-0.9.1/                 # 可直接运行的完整程序目录
-dist/WechatMentions-0.9.1-win-x64.zip      # 便携包
-dist/WechatMentions-0.9.1-win-x64.zip.sha256
+dist/WechatMentions-0.10.0/                 # 可直接运行的完整程序目录
+dist/WechatMentions-0.10.0-win-x64.zip      # 便携包
+dist/WechatMentions-0.10.0-win-x64.zip.sha256
 ```
 
 ## 隐私与第三方组件
 
 消息和附件在本机处理。更新功能仅访问 GitHub / Gitee 上固定的 `yinzhipeng123/wechat-mentions` 仓库及其发行资产，不上传微信数据。主窗口底部提供 TeamBotGo 官网入口，仅在点击或按 Enter 后由系统浏览器访问，不会自动打开。发布的源码与便携包不包含个人微信账号、聊天记录、备份文件或本机配置。运行时设置与临时读取文件位于 `%LOCALAPPDATA%\WechatMentions`，备份文件与收发清单位于所选备份目录；清理方式见 [使用说明](docs/usage.md#数据处理与移除)。
 
-本项目是独立第三方工具，与腾讯或微信官方无关联。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [0.9.1 发布说明](docs/releases/v0.9.1.md)。
+本项目是独立第三方工具，与腾讯或微信官方无关联。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [0.10.0 发布说明](docs/releases/v0.10.0.md)。
