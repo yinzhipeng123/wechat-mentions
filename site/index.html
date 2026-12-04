@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WeChat Mentions · 微信 @我</title>
+<meta name="description" content="Windows 个人微信本机消息助手：找出群里直接 @你的历史消息，查看长期未回复私聊，并备份收发的文件与照片。">
+<style>
+:root{--ink:#17241d;--muted:#59695e;--green:#077a5c;--green-dark:#055e47;--line:#d9e7df;--paper:#fbfdfc;--warn:#7a4c00;--warn-bg:#fff4d8}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:16px/1.65 "Microsoft YaHei UI","PingFang SC",Arial,sans-serif;background:linear-gradient(180deg,#f4faf6 0,#eaf4ee 360px,var(--paper) 361px)}
+a{color:var(--green-dark);text-decoration:none}a:hover,a:focus{text-decoration:underline}
+.container{max-width:1120px;margin:0 auto;padding:0 24px}
+.topbar{border-bottom:1px solid var(--line);background:rgba(251,253,252,.92);position:sticky;top:0;backdrop-filter:blur(10px);z-index:10}
+.topbar .row{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px}
+.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px}
+.logo{width:32px;height:32px;border-radius:10px;background:var(--green);color:#fff;display:grid;place-items:center;font-size:18px}
+.nav{display:flex;gap:18px;color:var(--muted)}.nav a{color:inherit}
+.hero{padding:68px 0 42px;display:grid;grid-template-columns:1.08fr .92fr;gap:44px;align-items:center}
+.eyebrow{display:inline-flex;border:1px solid #b7d8c9;background:#fff;color:var(--green-dark);padding:5px 11px;border-radius:999px;font-size:13px;margin-bottom:18px}
+h1{margin:0;font-size:clamp(34px,5vw,54px);line-height:1.12;letter-spacing:-.02em}
+.hero p{max-width:570px;color:var(--muted);font-size:19px;margin:20px 0 28px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:14px;padding:13px 20px;font-weight:700;min-height:48px}
+.primary{background:var(--green);color:#fff !important;box-shadow:0 12px 24px rgba(7,122,92,.18)}
+.secondary{background:#fff;color:var(--green-dark) !important;border-color:#bfd6cb}
+.hero-shot{border:1px solid var(--line);border-radius:20px;overflow:hidden;background:#fff;box-shadow:0 24px 60px rgba(23,36,29,.12);margin:0}
+.hero-shot img{width:100%;display:block}
+.screenshot-title{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.section{padding:56px 0}.section h2{font-size:32px;margin:0 0 12px;letter-spacing:-.01em}.section .lead{color:var(--muted);font-size:18px;max-width:820px;margin:0 0 30px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;min-height:185px}.card h3{margin:0 0 10px;font-size:19px}.card p{margin:0;color:var(--muted)}
+.scenario{margin-top:36px;background:#f2f8f4;border:1px solid var(--line);border-radius:22px;padding:30px;display:grid;grid-template-columns:240px 1fr;gap:26px}
+.scenario .step-label{font-weight:800;color:var(--green-dark);font-size:20px}
+.steps{list-style:none;padding:0;margin:0;counter-reset:step}
+.steps li{counter-increment:step;position:relative;padding:0 0 20px 42px}
+.steps li:before{content:counter(step);position:absolute;left:0;top:-2px;width:28px;height:28px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:800}
+.steps strong{display:block;margin-bottom:3px}.steps span{color:var(--muted)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.gallery{display:grid;gap:18px}.gallery figure{margin:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#fff}.gallery img{width:100%;display:block}.gallery figcaption{padding:12px 14px;color:var(--muted);border-top:1px solid var(--line);font-size:14px}
+.download{background:linear-gradient(120deg,#e8f6ef,#f8fbf8 70%);border:1px solid #c6dfd3;border-radius:26px;padding:34px;display:grid;grid-template-columns:1.1fr .9fr;gap:30px}
+.download h3{margin:0 0 10px;font-size:28px}.download p{color:var(--muted);margin:0 0 20px}
+.checklist{margin:0;padding:0;list-style:none}.checklist li{padding:10px 0 10px 30px;position:relative;border-bottom:1px solid #d9e9e1}.checklist li:last-child{border-bottom:0}.checklist li:before{content:"✓";position:absolute;left:0;top:9px;width:20px;height:20px;border-radius:50%;background:var(--green);color:#fff;font-size:13px;display:grid;place-items:center}
+.notice{background:var(--warn-bg);color:var(--warn);border:1px solid #f0d191;padding:14px 16px;border-radius:14px;margin-top:18px;font-size:14px}
+.privacy{display:grid;grid-template-columns:1.2fr .8fr;gap:28px;align-items:start}.privacy h3{margin:0 0 10px;font-size:22px}.privacy p{color:var(--muted);margin:0 0 14px}
+.trust{background:#fff;border:1px solid var(--line);border-radius:22px;padding:24px;list-style:none;margin:0}.trust li{margin:0 0 14px;padding-left:28px;position:relative}.trust li:before{content:"";position:absolute;left:0;top:8px;width:10px;height:10px;border-radius:3px;background:var(--green)}.trust li strong{display:block}
+.feedback h2{margin-bottom:14px}.feedback p{color:var(--muted);max-width:820px}.issues{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--muted);background:#fff}.foot{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}.small{font-size:14px}
+@media(max-width:860px){.nav{display:none}.hero,.scenario,.split,.download,.privacy{grid-template-columns:1fr}.hero{padding-top:40px}.grid{grid-template-columns:1fr 1fr}.section{padding:42px 0}.scenario{padding:22px}}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.cta .btn{flex:1}}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="container row"><div class="brand"><span class="logo">@</span> WeChat Mentions · 微信 @我</div><nav class="nav"><a href="#features">功能</a><a href="#scenario">使用场景</a><a href="#screens">界面</a><a href="#download">下载</a><a href="#privacy">隐私与安全</a></nav></div></header>
+<main>
+<section class="hero container"><div>
+<div class="eyebrow">Windows 个人微信 · 本机处理 · 当前稳定版 0.10.0</div>
+<h1>把群里真正 @你的事情，找出来。</h1>
+<p>微信群消息太多，@你之后经常忘记回复。WeChat Mentions 在本机读取已保存的微信记录，汇总直接 @你的历史消息，查看长期未回复联系人，并备份收发的文件与照片。</p>
+<div class="cta"><a class="btn primary" href="https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.0">下载 Windows 便携版</a><a class="btn secondary" href="https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.0">Gitee 下载</a><a class="btn secondary" href="#scenario">看看使用场景</a></div>
+</div>
+<figure class="hero-shot"><div class="screenshot-title">历史 @我 · 演示数据，人物与信息均为虚构</div><img src="assets/screenshots/history-main-demo.png" alt="使用虚构账号、群聊和消息展示的历史 @我 主界面"></figure>
+</section>
+<section class="section container" id="features">
+<h2>为"消息很多、事情容易漏"设计</h2>
+<p class="lead">它不发送微信消息，不替代微信客户端，也不上传聊天内容到服务器。工具围绕本机可读取的历史消息工作，把最容易被忽略的 @提及、漏回复和附件备份整理成可处理的列表。</p>
+<div class="grid">
+<article class="card"><h3>历史 @我</h3><p>从已读取群消息中汇总直接 @你的记录，显示群聊、发送人、时间、摘要和正文，可按账号、群、日期和状态筛选。</p></article>
+<article class="card"><h3>回复状态</h3><p>群内后续发言后自动标记"我已回复"；如果实际通过私聊处理，也可以手动标记或撤销。</p></article>
+<article class="card"><h3>沟通助手</h3><p>按一对一私聊统计你尚未回复的联系人，按等待最久排序，例如"7天10个小时未回复"。</p></article>
+<article class="card"><h3>文件与照片备份</h3><p>备份本机可读取的历史及新增收发附件，覆盖私聊和群聊，记录谁发给谁、时间、原名和保存位置，可导出 CSV。</p></article>
+<article class="card"><h3>减少重复备份</h3><p>同一账号中内容完全相同的文件、照片尽量共用一份副本，每次收发记录仍保留。</p></article>
+<article class="card"><h3>在线更新</h3><p>0.6.0 及更新版本可检查 GitHub / Gitee 正式版本，确认后下载、校验、安装并重启。</p></article>
+</div>
+</section>
+<section class="section container" id="scenario">
+<h2>一个日常使用场景</h2>
+<p class="lead">假设你今天加了很多工作群，晚上只想花 10 分钟处理"别人明确找我"的事情。</p>
+<div class="scenario"><div class="step-label">从几百条群消息中找出所有 @我的消息</div>
+<ol class="steps">
+<li><strong>登录电脑版微信并启动工具</strong><span>工具会检测本机已登录的个人微信账号，读取当前电脑保存且可读取的历史消息。</span></li>
+<li><strong>打开"@我的历史消息"</strong><span>默认只显示直接 @你的消息，不把所有群刷屏内容都列出来。</span></li>
+<li><strong>按群聊和日期缩小范围</strong><span>只看某个群、最近一天或本周；需要时可勾选"含 @所有人"。</span></li>
+<li><strong>点击消息查看完整正文</strong><span>摘要用于快速浏览，点击后可复制完整正文，再到微信中回复对应联系人。</span></li>
+</ol></div>
+</section>
+<section class="section container" id="screens">
+<h2>界面一览</h2>
+<p class="lead">主要窗口使用统一绿色主题和可复制文字。表格支持筛选、列宽调整、右键复制。以下展示保留软件界面样式，账号、人物、群聊、消息、文件名及统计信息均为虚构演示数据。</p>
+<div class="split"><div class="gallery">
+<figure><img src="assets/screenshots/communication-top-demo.png" alt="沟通助手界面，联系人和未回复时长均为虚构演示数据" loading="lazy"><figcaption>沟通助手：按等待最久排序尚未回复的一对一私聊。人物与记录均为虚构。</figcaption></figure>
+<figure><img src="assets/screenshots/backup-list-demo.png" alt="文件与照片备份清单，收发人、文件名和记录均为虚构演示数据" loading="lazy"><figcaption>文件与照片备份：记录谁发给谁、原始名称和备份状态。人物与记录均为虚构。</figcaption></figure>
+</div><div>
+<h3>为什么这些界面有用</h3>
+<p class="lead">核心是把需要行动的事项单独拉出来：哪些群明确 @了我，哪些私聊等待太久，哪些本机文件还没有备份。</p>
+<div class="card" style="min-height:auto"><h3>历史 @我</h3><p>适合下班前检查是否有明确指派、求助、审批或通知被群消息淹没。</p></div>
+<div class="card" style="min-height:auto"><h3>沟通助手</h3><p>适合查看长期未回复联系人，优先处理最久没回的人。</p></div>
+<div class="card" style="min-height:auto"><h3>文件与照片备份</h3><p>适合保留工作资料、合同截图、照片，避免微信附件过期后无法下载。</p></div>
+</div></div>
+</section>
+<section class="section container" id="download"><div class="download"><div>
+<h3>下载并运行</h3>
+<p>当前稳定版为 0.10.0。推荐从 Gitee 下载，国内网络通常更快；GitHub 作为备用来源。下载的是 Windows x64 便携版，不需要安装 Python。</p>
+<div class="cta"><a class="btn primary" href="https://gitee.com/yinzhipeng123/wechat-mentions/releases/download/v0.10.0/WechatMentions-0.10.0-win-x64.zip">下载 WechatMentions-0.10.0-win-x64.zip</a><a class="btn secondary" href="https://github.com/yinzhipeng123/wechat-mentions/releases/download/v0.10.0/WechatMentions-0.10.0-win-x64.zip">GitHub 下载</a></div>
+<div class="notice">安装演示：下载 ZIP 后完整解压到一个固定文件夹，保留 reader、WechatMentions.Updater.exe 和 SHA256.txt，然后双击 WechatMentions.exe。首次运行前请先登录电脑版微信。</div>
+</div><div>
+<h3>兼容与要求</h3>
+<ul class="checklist"><li>Windows x64 电脑</li><li>.NET Framework 4.8</li><li>个人微信电脑版 4.2.0.53</li><li>本机已登录要读取的微信账号</li><li>只覆盖本机当前保存且可读取的历史消息</li></ul>
+</div></div></section>
+<section class="section container" id="privacy"><div class="privacy"><div>
+<h2>隐私与安全</h2>
+<p>消息和附件在本机处理，程序不会把聊天内容上传到云端。更新功能只访问公开的 GitHub / Gitee 固定仓库及其发行资产，用于版本检查、下载和 SHA-256 校验。</p>
+<p>运行时设置和临时读取文件位于 %LOCALAPPDATA%\WechatMentions；文件与照片备份保存在你选择的目录。</p>
+<p>工具不发送消息，不自动改变微信已读状态，也不会读取无法确认的消息作为确定结果。</p>
+</div><ul class="trust">
+<li><strong>本机处理</strong>聊天读取和备份清单保存在本机，不上传聊天记录。</li>
+<li><strong>公开仓库</strong>源码、发布包和校验文件都可在 GitHub 或 Gitee 公开获取。</li>
+<li><strong>校验下载</strong>在线更新会核对 ZIP 大小和 SHA-256。</li>
+<li><strong>有限覆盖</strong>已过期且本机没有副本的附件无法恢复；缩略图不算完整照片备份。</li>
+</ul></div></section>
+<section class="section container feedback">
+<h2>使用反馈</h2>
+<p>这里只展示真实用户反馈，不添加虚构评价。如果你希望补充截图、发现漏掉的 @记录、遇到某类消息状态需要核实，或希望支持新的微信版本，请直接提交 Issue。</p>
+<div class="issues"><a class="btn primary" href="https://github.com/yinzhipeng123/wechat-mentions/issues">提交 GitHub Issue</a><a class="btn secondary" href="https://gitee.com/yinzhipeng123/wechat-mentions/issues">提交 Gitee Issue</a></div>
+</section>
+</main>
+<footer><div class="container foot"><div><strong style="color:var(--ink)">WeChat Mentions · 微信 @我</strong><br><span class="small">独立第三方工具，与腾讯或微信官方无关联。</span></div><div class="small"><a href="https://github.com/yinzhipeng123/wechat-mentions">GitHub</a><br><a href="https://gitee.com/yinzhipeng123/wechat-mentions">Gitee</a><br><a href="https://github.com/yinzhipeng123/wechat-mentions/blob/main/docs/usage.md">使用说明</a><br><a href="https://teambotgo.com">TeamBotGo 官网</a></div></div></footer>
+</body></html>

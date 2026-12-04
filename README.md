@@ -4,6 +4,12 @@ Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系�
 
 **当前稳定版：0.10.0｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
 
+## 产品主页
+
+界面展示、使用场景、下载指引和隐私说明见 [产品主页](https://yinzhipeng123.github.io/wechat-mentions/)。展示图中的账号、人物、群聊、消息、文件名及统计信息均为虚构演示数据。
+
+![历史 @我 主界面（全部为虚构演示数据）](docs/screenshots/history-main-demo.png)
+
 ## 功能
 
 | 功能 | 可以做什么 |
