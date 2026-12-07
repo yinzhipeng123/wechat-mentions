@@ -419,6 +419,10 @@ namespace WechatMentions
         private static HistoryResult ConvertResult(WorkerData data)
         {
             if (String.IsNullOrEmpty(data.accountId) || data.counts == null || data.records == null) throw new ReaderException("INVALID_RESULT");
+            if (data.filesTotal <= 0 || data.filesRead <= 0 || data.filesRead > data.filesTotal)
+                throw new ReaderException("SOURCE_SCOPE_UNKNOWN");
+            List<WorkerFailure> failures = data.failures ?? new List<WorkerFailure>();
+            if (failures.Any(item => item != null && item.code == "CANCELLED")) throw new ReaderException("CANCELLED");
             List<HistoryRecord> records = data.records.Select(record => new HistoryRecord {
                 Id = record.id, GroupId = record.groupId, GroupName = record.groupName, SenderId = record.senderId,
                 SenderName = record.senderName, Timestamp = record.timestamp, Body = record.body, MentionType = record.mentionType,
@@ -429,10 +433,24 @@ namespace WechatMentions
             if (data.spanMin.HasValue && data.spanMax.HasValue)
                 span = DateTimeOffset.FromUnixTimeSeconds(data.spanMin.Value).LocalDateTime.ToString("yyyy-MM-dd") + " 至 " +
                     DateTimeOffset.FromUnixTimeSeconds(data.spanMax.Value).LocalDateTime.ToString("yyyy-MM-dd");
-            bool complete = data.complete && data.counts.unknown == 0 && data.filesTotal > 0 &&
-                data.filesRead == data.filesTotal && (data.failures == null || data.failures.Count == 0);
-            return new HistoryResult {
+            bool limit = failures.Any(item => item != null && IsReadLimit(item.code));
+            bool auxiliary = failures.Any(IsAuxiliaryFailure);
+            bool messageFailure = failures.Any(item => !IsAuxiliaryFailure(item) && (item == null || !IsReadLimit(item.code)));
+            int failedShards = failures.Where(item => item != null && !IsAuxiliaryFailure(item) && !IsReadLimit(item.code)
+                && !String.IsNullOrEmpty(item.shard) && System.Text.RegularExpressions.Regex.IsMatch(item.shard, @"^message_[0-9]+\.db$"))
+                .Select(item => item.shard).Distinct(StringComparer.Ordinal).Count();
+            if (messageFailure && failedShards >= data.filesTotal && data.counts.scanned == 0 && records.Count == 0)
+                throw new ReaderException("READ_FAILED");
+            bool scopeComplete = data.filesRead == data.filesTotal;
+            bool complete = data.complete && scopeComplete && failures.Count == 0;
+            string state = limit ? "limit" : messageFailure || !scopeComplete || (!data.complete && !auxiliary) ? "partial" :
+                auxiliary ? "auxiliary" : "ready";
+            string explanation = state == "limit" ? "已达到本次读取上限，当前仅展示已读取部分的结果。" :
+                state == "partial" ? "部分消息未能完成读取，仅展示成功读取范围中的结果。" :
+                state == "auxiliary" ? "消息读取完成，联系人名称等部分辅助信息获取失败。" : "";
+            HistoryResult result = new HistoryResult {
                 Records = records, AccountId = data.accountId, AccountName = data.accountName, Complete = complete, SourcePid = data.sourcePid,
+                ReadState = state, FilesRead = data.filesRead, FilesTotal = data.filesTotal,
                 DirectCount = data.counts.direct, AllCount = data.counts.all, UnknownCount = data.counts.unknown,
                 ScannedCount = data.counts.scanned, LastSuccess = data.readAt,
                 ReplyCoverage = data.replyCoverage == null ? "回复证据覆盖未确认。" :
@@ -441,11 +459,60 @@ namespace WechatMentions
                     (data.replyCoverage.unverifiedSelf > 0 ? " 有 " + data.replyCoverage.unverifiedSelf + " 条本人消息的发送状态或类型未确认。" : ""),
                 Coverage = "本机 " + data.filesRead + "/" + data.filesTotal + " 个分库 · 扫描 " + data.counts.groupsScanned + " 个群\n" + span + "（不保证连续）",
                 Summary = "已确认直接 @我 " + data.counts.direct.ToString("N0") + " 条，@所有人 " + data.counts.all.ToString("N0") +
-                    " 条。扫描 " + data.counts.scanned.ToString("N0") + " 条群消息。" +
-                    (data.counts.unknown > 0 ? "其中 " + data.counts.unknown.ToString("N0") + " 条缺少可确认的提及信息，未混入结果。" : "") +
-                    (data.failures != null && data.failures.Count > 0 ? "部分数据读取失败，可重试。" : "") +
-                    "仅覆盖这台电脑保留的消息。"
+                    " 条；扫描 " + data.counts.scanned.ToString("N0") + " 条群消息。\r\n" + explanation +
+                    "仅显示已确认的 @消息；" +
+                    (data.counts.unknown > 0 ? "部分消息缺少可识别的 @标识，无法判断是否提及你。" : "无法确认的记录不进入列表。") +
+                    "\r\n仅覆盖当前电脑保存且可读取的历史。"
             };
+            StringBuilder details = new StringBuilder();
+            details.AppendLine("结果账号：" + data.accountId);
+            details.AppendLine("结果时间（本机）：" + (String.IsNullOrEmpty(data.readAt) ? "未知" : data.readAt));
+            details.AppendLine("已取得可读取副本：" + data.filesRead + " / " + data.filesTotal + " 个消息分库（单库扫描异常见下方）");
+            details.AppendLine("扫描群消息：" + data.counts.scanned.ToString("N0") + " 条");
+            details.AppendLine("已确认直接 @我：" + data.counts.direct.ToString("N0") + " 条；@所有人：" + data.counts.all.ToString("N0") + " 条");
+            details.AppendLine("直接 @我与@所有人可能在同一条消息中重叠，不将两项相加作为互异消息总数。");
+            details.AppendLine("无法判断提及对象：" + data.counts.unknown.ToString("N0") + " 条");
+            if (data.counts.unknown > 0)
+                details.AppendLine("这部分可能包含普通群消息，不代表遗漏了同等数量的 @消息；仅凭此数量无法判断实际漏掉多少条。");
+            details.AppendLine("消息时间范围：" + span + "（不保证连续）");
+            if (!String.IsNullOrEmpty(explanation)) details.AppendLine(explanation);
+            foreach (WorkerFailure failure in failures) details.AppendLine("读取异常：" + FailureText(failure));
+            if (!scopeComplete) details.AppendLine("本次有目标消息分库未取得可读取副本。");
+            if (!data.complete && failures.Count == 0) details.AppendLine("读取组件未确认本次目标范围全部完成，具体缺口未知。");
+            if (failures.Count == 0 && scopeComplete && data.complete) details.AppendLine("本次目标消息库读取完成，未报告读取异常。");
+            details.AppendLine(result.ReplyCoverage);
+            details.Append("仅覆盖当前电脑保存且可读取的历史，不代表手机、其他电脑或已删除的历史。");
+            result.ReadDetails = details.ToString();
+            return result;
+        }
+
+        private static bool IsReadLimit(string code)
+        {
+            return code == "RESULT_LIMIT_REACHED" || code == "BODY_LIMIT_REACHED" || code == "SCAN_LIMIT_REACHED"
+                || code == "MEMORY_LIMIT_REACHED" || code == "MESSAGE_LIMIT_REACHED";
+        }
+
+        private static bool IsAuxiliaryFailure(WorkerFailure failure)
+        {
+            return failure != null && (failure.code == "CONTACT_READ_FAILED" || failure.shard == "contact" || failure.shard == "contact.db")
+                && !IsReadLimit(failure.code) && failure.code != "CANCELLED";
+        }
+
+        private static string FailureText(WorkerFailure failure)
+        {
+            if (failure == null) return "读取组件报告了无法识别的异常。";
+            string scope = IsAuxiliaryFailure(failure) ? "联系人辅助信息" : "消息来源";
+            if (!String.IsNullOrEmpty(failure.shard) && System.Text.RegularExpressions.Regex.IsMatch(failure.shard, @"^message_[0-9]+\.db$"))
+                scope += " " + failure.shard;
+            switch (failure.code)
+            {
+                case "RESULT_LIMIT_REACHED": return scope + "：已达到本次结果数量上限。";
+                case "BODY_LIMIT_REACHED": return scope + "：已达到本次正文内存上限。";
+                case "SCAN_LIMIT_REACHED": case "MESSAGE_LIMIT_REACHED": return scope + "：已达到本次扫描上限。";
+                case "MEMORY_LIMIT_REACHED": return scope + "：已达到本次内存上限。";
+                case "CONTACT_READ_FAILED": return "联系人名称读取失败，部分名称可能暂时不可用。";
+                default: return scope + "读取未完成（" + SafeCode(failure.code) + "）。";
+            }
         }
 
         public static string ErrorText(string code)
@@ -462,6 +529,7 @@ namespace WechatMentions
                 case "NO_LOCAL_ACCOUNTS": return "未找到本机账号的消息目录。请先登录微信，或检查 data-root.txt 中的数据目录。";
                 case "ACCOUNT_SOURCE_AMBIGUOUS": return "所选账号对应的数据目录不唯一，已停止读取以避免混入其他账号。";
                 case "CANCELLED": return "本次读取已取消。再次读取会重新扫描并按消息标识去重。";
+                case "SOURCE_SCOPE_UNKNOWN": return "无法确认本次目标消息库范围，或没有取得可读取的消息库，未发布本次结果。";
                 case "KEY_NOT_AVAILABLE": return "此次未能验证本机消息来源。请确认微信已登录，稍后重试；不会修改或重启微信。";
                 default: return "本次历史读取未成功。请确认微信仍在运行，稍后重新读取。（" + SafeCode(code) + "）";
             }
@@ -494,7 +562,7 @@ namespace WechatMentions
             public string accountName { get; set; }
             public List<WorkerRecord> records { get; set; }
             public List<object> groups { get; set; }
-            public List<object> failures { get; set; }
+            public List<WorkerFailure> failures { get; set; }
             public WorkerCounts counts { get; set; }
             public WorkerReplyCoverage replyCoverage { get; set; }
             public long? spanMin { get; set; }
@@ -512,6 +580,11 @@ namespace WechatMentions
             public int scanned { get; set; }
             public int unknown { get; set; }
             public int groupsScanned { get; set; }
+        }
+        private sealed class WorkerFailure
+        {
+            public string code { get; set; }
+            public string shard { get; set; }
         }
         private sealed class WorkerReplyCoverage
         {

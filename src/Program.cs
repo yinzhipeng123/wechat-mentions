@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.10.0.0")]
-[assembly: AssemblyFileVersion("0.10.0.0")]
+[assembly: AssemblyVersion("0.10.1.0")]
+[assembly: AssemblyFileVersion("0.10.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions
@@ -303,6 +303,7 @@ namespace WechatMentions
                 activeAccountTask = null;
                 cancellation.Dispose();
                 accountsLoading = false;
+                if (userCancelled && !pendingRead && !exiting && !history.IsDisposed) ShowCancelledStatus();
                 StartPendingRead();
             }
         }
@@ -339,10 +340,29 @@ namespace WechatMentions
 
         private void ShowCancelledStatus()
         {
-            history.SetStatus(new SourceStatus { State = lastResult == null ? "unavailable" : "partial", Headline = "读取已取消",
-                Detail = "已取消本次读取。可选择账号或点击读取历史重试。" + (lastResult == null ? "" : " 下方保留本账号上次成功结果。"),
-                ClientVersion = HistoryWorker.SupportedVersion, Coverage = lastResult == null ? "未验证" : lastResult.Coverage,
-                LastSuccess = lastResult == null ? "尚无" : lastResult.LastSuccess });
+            bool cleaning = refreshing || accountsLoading;
+            history.SetStatus(WithPreviousResult(new SourceStatus { State = "cancelled", Headline = cleaning ? "正在取消读取" : "读取已取消",
+                Detail = cleaning ? "已请求取消，正在等待本次读取结束并清理临时副本。" : "已取消本次读取。可选择账号或点击读取历史重试。",
+                ClientVersion = HistoryWorker.SupportedVersion, IsRefreshing = cleaning, IsCancelling = cleaning }));
+        }
+
+        private SourceStatus WithPreviousResult(SourceStatus status)
+        {
+            bool retained = lastResult != null && lastResult.AccountId == history.SelectedAccountId;
+            status.RetainsPreviousResult = retained;
+            status.Coverage = retained ? lastResult.Coverage : "未验证";
+            status.LastSuccess = retained ? lastResult.LastSuccess : "尚无";
+            status.ReadDetails = "本次请求：" + status.Headline + "\r\n" + status.Detail + "\r\n";
+            if (retained)
+            {
+                status.Detail += " 列表保留上次结果；结果时间与计数未更新。";
+                status.ReadDetails += "\r\n列表保留上次结果 · " + lastResult.LastSuccess + "\r\n" + lastResult.ReadDetails;
+            }
+            else
+            {
+                status.ReadDetails += "暂无可展示结果。仅覆盖当前电脑保存且可读取的历史。";
+            }
+            return status;
         }
 
         private void StartPendingRead()
@@ -388,9 +408,9 @@ namespace WechatMentions
                 if (userCancelled)
                 {
                     pendingRead = true;
-                    history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true,
+                    history.SetStatus(WithPreviousResult(new SourceStatus { State = "reading", IsRefreshing = true,
                         Headline = "准备重新读取", Detail = "正在结束上一次读取，随后开始新的请求。",
-                        ClientVersion = HistoryWorker.SupportedVersion });
+                        ClientVersion = HistoryWorker.SupportedVersion }));
                 }
                 return;
             }
@@ -405,15 +425,15 @@ namespace WechatMentions
             backup.CancelOperations();
             HistoryWorker active = new HistoryWorker(selected);
             reader = active;
-            history.SetStatus(new SourceStatus { State = "reading", IsRefreshing = true,
+            history.SetStatus(WithPreviousResult(new SourceStatus { State = "reading", IsRefreshing = true,
                 Headline = "正在读取所选账号", Detail = "正在核对这个账号的数据来源；首次读取可能需要几分钟。",
-                ClientVersion = HistoryWorker.SupportedVersion });
+                ClientVersion = HistoryWorker.SupportedVersion }));
             try
             {
                 Task<HistoryResult> reading = active.ReadAsync(delegate(SourceStatus status) {
                     if (exiting || history.IsDisposed || !history.IsHandleCreated) return;
                     try { history.BeginInvoke(new Action(delegate {
-                        if (IsCurrentSelection(generation, selected.Id) && reader == active && !identityInvalidated && !userCancelled) history.SetStatus(status);
+                        if (IsCurrentSelection(generation, selected.Id) && reader == active && !identityInvalidated && !userCancelled) history.SetStatus(WithPreviousResult(status));
                     })); } catch (InvalidOperationException) { }
                 });
                 activeReadTask = reading;
@@ -426,11 +446,7 @@ namespace WechatMentions
                 resultSource = active.Source;
                 history.SetSelectedAccountLabel(result.AccountId, result.AccountName);
                 history.SetHistory(result);
-                history.SetStatus(new SourceStatus {
-                    State = result.Complete ? "ready" : "partial", Headline = result.Records.Count > 0 ? "已找到历史提及" : "本次未找到可确认的提及",
-                    Detail = result.Summary, ClientVersion = resultSource.Version,
-                    Coverage = result.Coverage, LastSuccess = result.LastSuccess
-                });
+                history.SetStatus(SourceStatus.FromResult(result, resultSource.Version));
                 tray.Text = "@我 · 已确认 " + result.DirectCount + " 条直接提及";
             }
             catch (Exception error)
@@ -444,12 +460,10 @@ namespace WechatMentions
                     resultSource = null;
                     history.ClearHistory(HistoryWorker.ErrorText(code));
                 }
-                history.SetStatus(new SourceStatus {
-                    State = lastResult == null ? "unavailable" : "partial", Headline = code == "CANCELLED" ? "读取已取消" : "本次未能完成读取",
-                    Detail = HistoryWorker.ErrorText(code) + (lastResult == null ? "" : " 下方保留上次成功读取的结果，尚未更新。"),
-                    ClientVersion = HistoryWorker.SupportedVersion, Coverage = lastResult == null ? "未验证" : lastResult.Coverage,
-                    LastSuccess = lastResult == null ? "尚无" : lastResult.LastSuccess
-                });
+                history.SetStatus(WithPreviousResult(new SourceStatus {
+                    State = code == "CANCELLED" ? "cancelled" : "unavailable", Headline = code == "CANCELLED" ? "读取已取消" : "本次未能读取",
+                    Detail = HistoryWorker.ErrorText(code), ClientVersion = HistoryWorker.SupportedVersion
+                }));
             }
             finally
             {
@@ -457,6 +471,7 @@ namespace WechatMentions
                 if (reader == active) reader = null;
                 refreshing = false;
                 activeReadTask = null;
+                if (userCancelled && !pendingRead && !exiting && !history.IsDisposed) ShowCancelledStatus();
                 StartPendingRead();
             }
         }
@@ -488,7 +503,7 @@ namespace WechatMentions
             history.ClearHistory("账号或微信运行状态变化，已清空历史列表。");
             history.SetStatus(new SourceStatus { State = "unavailable", Headline = "请重新确认当前账号",
                 Detail = HistoryWorker.ErrorText("ACCOUNT_CHANGED"), ClientVersion = source == null ? HistoryWorker.SupportedVersion : source.Version,
-                Coverage = "未验证", LastSuccess = "尚无", IsRefreshing = refreshing });
+                Coverage = "未验证", LastSuccess = "尚无" });
             tray.Text = "@我 · 等待重新读取";
         }
 

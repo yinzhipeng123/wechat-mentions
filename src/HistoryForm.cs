@@ -10,6 +10,7 @@ namespace WechatMentions
 {
     internal sealed class HistoryForm : Form
     {
+        private const string WebsiteUrl = "https://teambotgo.com/?utm_source=wechat_mentions&utm_medium=desktop_app&utm_campaign=app_footer";
         private static readonly Color Ink = WechatTheme.PrimaryText;
         private static readonly Color Muted = WechatTheme.MutedText;
         private static readonly Color Green = WechatTheme.Primary;
@@ -20,8 +21,13 @@ namespace WechatMentions
         private readonly Label lastSuccessValue;
         private readonly Label stateCaption;
         private readonly RoundedPanel statusCard;
+        private readonly TableLayoutPanel rootLayout;
+        private readonly TableLayoutPanel cardLayout;
+        private readonly FlowLayoutPanel readingActions;
         private readonly Button refreshButton;
         private readonly Button cancelButton;
+        private readonly Button readingDetailsToggle;
+        private readonly TextBox readDetailsText;
         private readonly ComboBox accounts;
         private readonly ComboBox groups;
         private readonly ComboBox replyFilter;
@@ -63,6 +69,11 @@ namespace WechatMentions
         private bool isReading;
         private bool updatingAccounts;
         private bool accountsConfigured;
+        private bool detailsExpanded;
+        private bool retainsPreviousResult;
+        private bool arrangingStatus;
+        private bool layoutReady;
+        private int minimumPageWidth;
 
         private sealed class GroupItem
         {
@@ -94,7 +105,7 @@ namespace WechatMentions
             ForeColor = Ink;
             KeyPreview = true;
 
-            TableLayoutPanel root = new TableLayoutPanel();
+            TableLayoutPanel root = rootLayout = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
             root.Padding = new Padding(24, 16, 24, 12);
             root.ColumnCount = 1;
@@ -141,15 +152,17 @@ namespace WechatMentions
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 10),
                 Padding = new Padding(16, 12, 16, 10),
-                BackColor = WechatTheme.Warning
+                BackColor = WechatTheme.Card
             };
-            TableLayoutPanel cardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
+            cardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Margin = Padding.Empty };
             cardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             cardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
             cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));
             cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            cardLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            stateCaption = MakeLabel("数据状态 · 未读取", smallFont, WechatTheme.WarningText);
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            cardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            stateCaption = MakeLabel("数据状态 · 尚未读取", smallFont, Muted);
             stateCaption.Dock = DockStyle.Fill;
             statusHeadline = MakeLabel("准备读取历史提及", headingFont, Ink);
             statusHeadline.Dock = DockStyle.Fill;
@@ -160,13 +173,13 @@ namespace WechatMentions
             {
                 Text = "读取历史",
                 Width = 112,
-                Height = 37,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Height = 38,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
                 Primary = true,
                 BackColor = Green,
                 ForeColor = Color.White,
                 Cursor = Cursors.Hand,
-                Margin = new Padding(10, 10, 0, 0),
+                Margin = new Padding(0, 0, 0, 6),
                 AccessibleName = "读取或刷新历史提及"
             };
             refreshButton.FlatAppearance.BorderSize = 0;
@@ -174,10 +187,14 @@ namespace WechatMentions
             cardLayout.Controls.Add(stateCaption, 0, 0);
             cardLayout.Controls.Add(statusHeadline, 0, 1);
             cardLayout.Controls.Add(statusDetail, 0, 2);
-            FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty };
+            readingActions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty, Padding = new Padding(12, 6, 0, 0) };
             cancelButton = MakeButton("取消读取");
             cancelButton.Width = 112;
-            cancelButton.Height = 34;
+            cancelButton.Height = 38;
+            cancelButton.Margin = new Padding(0, 0, 0, 6);
+            cancelButton.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            cancelButton.AccessibleName = "取消读取";
             cancelButton.Visible = false;
             cancelButton.Click += delegate {
                 cancelButton.Enabled = false;
@@ -185,10 +202,25 @@ namespace WechatMentions
                 EventHandler handler = CancelRequested;
                 if (handler != null) handler(this, EventArgs.Empty);
             };
-            actions.Controls.Add(refreshButton);
-            actions.Controls.Add(cancelButton);
-            cardLayout.Controls.Add(actions, 1, 0);
-            cardLayout.SetRowSpan(actions, 3);
+            readingActions.Controls.Add(refreshButton);
+            readingActions.Controls.Add(cancelButton);
+            cardLayout.Controls.Add(readingActions, 1, 0);
+            cardLayout.SetRowSpan(readingActions, 4);
+            readingDetailsToggle = MakeButton("查看读取详情");
+            readingDetailsToggle.AccessibleName = "查看读取详情";
+            readingDetailsToggle.AccessibleDescription = "展开或收起当前读取说明与结果计数；按 Enter 或空格操作。";
+            readingDetailsToggle.Size = new Size(130, 28);
+            readingDetailsToggle.Margin = new Padding(0, 3, 0, 0);
+            readingDetailsToggle.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            readingDetailsToggle.Click += delegate { SetReadingDetailsExpanded(!detailsExpanded); };
+            readDetailsText = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical, WordWrap = true, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = WechatTheme.Input, ForeColor = Ink, Font = bodyFont, Visible = false,
+                Margin = new Padding(0, 6, 0, 0), AccessibleName = "读取详情", ShortcutsEnabled = true,
+                Text = "尚未读取历史。仅覆盖当前电脑保存且可读取的历史。" };
+            cardLayout.Controls.Add(readingDetailsToggle, 0, 3);
+            cardLayout.Controls.Add(readDetailsText, 0, 4);
+            cardLayout.SetColumnSpan(readDetailsText, 2);
             statusCard.Controls.Add(cardLayout);
             root.Controls.Add(statusCard, 0, 1);
 
@@ -366,19 +398,19 @@ namespace WechatMentions
             // Keep the native link's keyboard and double-click behavior separate
             // from ordinary labels' text-selection helper.
             LinkLabel website = new LinkLabel {
-                Text = "TeamBotGo · 团队桌面工作空间  ·  teambotgo.com",
+                Text = "AI工作空间 · teambotgo.com",
                 AutoSize = true, Font = smallFont, BackColor = Color.Transparent,
                 LinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
                 ActiveLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : WechatTheme.PrimaryHover,
                 VisitedLinkColor = SystemInformation.HighContrast ? SystemColors.HotTrack : Green,
                 LinkBehavior = LinkBehavior.AlwaysUnderline, TabStop = true, TabIndex = 0,
                 Margin = new Padding(0, 3, 12, 3), Anchor = AnchorStyles.Left,
-                AccessibleName = "访问 TeamBotGo 官网",
+                AccessibleName = "访问 AI工作空间官网",
                 AccessibleDescription = "在系统默认浏览器打开 https://teambotgo.com；按 Enter 访问。",
                 AccessibleRole = AccessibleRole.Link
             };
             website.LinkClicked += delegate {
-                try { openWebsite(new ProcessStartInfo { FileName = "https://teambotgo.com", UseShellExecute = true, Verb = "open" }); }
+                try { openWebsite(new ProcessStartInfo { FileName = WebsiteUrl, UseShellExecute = true, Verb = "open" }); }
                 catch (Win32Exception) { ShowWebsiteOpenError(); }
                 catch (InvalidOperationException) { ShowWebsiteOpenError(); }
                 catch (System.Security.SecurityException) { ShowWebsiteOpenError(); }
@@ -388,8 +420,12 @@ namespace WechatMentions
                 int minimumContentWidth = MinimumSize.Width - (Width - ClientSize.Width);
                 FitWorkingArea();
                 FitGridTypography();
-                FitMinimumLayout(root, minimumContentWidth);
+                minimumPageWidth = minimumContentWidth;
+                layoutReady = true;
+                ArrangeStatusCard();
             };
+            cardLayout.SizeChanged += delegate { ArrangeStatusCard(); };
+            ClientSizeChanged += delegate { ArrangeStatusCard(); };
             ResumeLayout(true);
         }
 
@@ -399,7 +435,61 @@ namespace WechatMentions
         private void ShowWebsiteOpenError()
         {
             MessageBox.Show(this, "无法打开系统默认浏览器。请手动访问 https://teambotgo.com。",
-                "访问 TeamBotGo 官网", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "访问 AI工作空间官网", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void SetReadingDetailsExpanded(bool expanded)
+        {
+            detailsExpanded = expanded;
+            readingDetailsToggle.Text = expanded ? "收起读取详情" : "查看读取详情";
+            readDetailsText.Visible = expanded;
+            ArrangeStatusCard();
+        }
+
+        private void ArrangeStatusCard()
+        {
+            if (!layoutReady || arrangingStatus || IsDisposed || cardLayout.ClientSize.Width <= 0) return;
+            arrangingStatus = true;
+            try
+            {
+                int buttonWidth = Math.Max(refreshButton.Width, cancelButton.Width);
+                int buttonHeight = Math.Max(refreshButton.Height, cancelButton.Height);
+                foreach (string label in new[] { "读取历史", "刷新历史", "读取中…", "取消读取", "正在取消…" })
+                {
+                    Size text = TextRenderer.MeasureText(label, refreshButton.Font, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    buttonWidth = Math.Max(buttonWidth, text.Width + refreshButton.Padding.Horizontal);
+                    buttonHeight = Math.Max(buttonHeight, text.Height + refreshButton.Padding.Vertical);
+                }
+                refreshButton.Size = cancelButton.Size = new Size(buttonWidth, buttonHeight);
+                cancelButton.Margin = refreshButton.Margin;
+                int actionsWidth = buttonWidth + readingActions.Padding.Horizontal;
+                cardLayout.ColumnStyles[1].Width = actionsWidth;
+                int textWidth = Math.Max(1, cardLayout.ClientSize.Width - actionsWidth);
+                int captionHeight = TextRenderer.MeasureText(stateCaption.Text, stateCaption.Font,
+                    new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                int headlineHeight = TextRenderer.MeasureText(statusHeadline.Text, statusHeadline.Font,
+                    new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                int detailHeight = TextRenderer.MeasureText(statusDetail.Text, statusDetail.Font,
+                    new Size(textWidth, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                int lineGap = Math.Max(3, statusDetail.Font.Height / 6);
+                readingDetailsToggle.Size = new Size(
+                    TextRenderer.MeasureText("查看读取详情", readingDetailsToggle.Font).Width + readingDetailsToggle.Padding.Horizontal,
+                    readingDetailsToggle.Font.Height + readingDetailsToggle.Padding.Vertical + lineGap);
+                cardLayout.RowStyles[0].Height = captionHeight + lineGap;
+                cardLayout.RowStyles[1].Height = headlineHeight + lineGap;
+                cardLayout.RowStyles[2].Height = detailHeight + lineGap;
+                cardLayout.RowStyles[3].Height = readingDetailsToggle.Height + readingDetailsToggle.Margin.Vertical;
+                cardLayout.RowStyles[4].Height = detailsExpanded ? readDetailsText.Font.Height * 6 + readDetailsText.Margin.Vertical + 8 : 0;
+                int actionsHeight = readingActions.Padding.Vertical + 2 * (buttonHeight + refreshButton.Margin.Vertical);
+                int summaryHeight = (int)cardLayout.RowStyles.Cast<RowStyle>().Take(4).Sum(row => row.Height);
+                if (summaryHeight < actionsHeight) cardLayout.RowStyles[2].Height += actionsHeight - summaryHeight;
+                rootLayout.RowStyles[1].Height = cardLayout.RowStyles.Cast<RowStyle>().Sum(row => row.Height)
+                    + statusCard.Padding.Vertical + statusCard.Margin.Vertical;
+                rootLayout.PerformLayout();
+                FitMinimumLayout(rootLayout, minimumPageWidth);
+            }
+            finally { arrangingStatus = false; }
         }
 
         private void FitWorkingArea()
@@ -424,17 +514,25 @@ namespace WechatMentions
         {
             PerformLayout();
             int gridHeight = grid.ColumnHeadersHeight + 3 * grid.RowTemplate.Height + 2;
-            int contentHeight = ClientSize.Height - grid.ClientSize.Height + gridHeight;
             TableLayoutPanel results = (TableLayoutPanel)grid.Parent;
             int[] outerRows = root.GetRowHeights(), resultRows = results.GetRowHeights();
-            int minimumCanvas = root.Padding.Vertical + outerRows.Sum() - outerRows[4]
+            int contentHeight = root.Padding.Vertical + outerRows.Sum() - outerRows[4]
                 + results.Margin.Vertical + results.Padding.Vertical + resultRows.Sum() - resultRows[1]
                 + grid.Margin.Vertical + gridHeight;
-            contentHeight = Math.Max(contentHeight, minimumCanvas);
             int windowHeight = contentHeight + Height - ClientSize.Height;
             Rectangle area = Screen.FromControl(this).WorkingArea;
-            MinimumSize = new Size(MinimumSize.Width, Math.Min(area.Height, Math.Max(MinimumSize.Height, windowHeight)));
-            if (area.Height >= windowHeight && ClientSize.Width >= minimumContentWidth) return;
+            // Expanded details can use page scrolling on a short display. Do not
+            // permanently raise the minimum window height after collapsing them.
+            if (!detailsExpanded)
+                MinimumSize = new Size(MinimumSize.Width, Math.Min(area.Height, windowHeight));
+            bool needsScroll = ClientSize.Height < contentHeight || ClientSize.Width < minimumContentWidth;
+            if (!needsScroll)
+            {
+                root.MinimumSize = Size.Empty;
+                root.Dock = DockStyle.Fill;
+                AutoScroll = false;
+                return;
+            }
 
             // On a smaller display, preserve readable controls and allow the page
             // to scroll instead of compressing the message list or details away.
@@ -497,7 +595,7 @@ namespace WechatMentions
             bool hasAccount = !String.IsNullOrEmpty(SelectedAccountId);
             ClearHistory(hasAccount ? "已切换微信账号，等待读取此账号的历史。" : "未找到可选微信账号，历史结果已清空。");
             SetStatus(new SourceStatus {
-                State = "unavailable", Headline = hasAccount ? "等待读取所选账号" : "未找到可选微信账号",
+                State = hasAccount ? "idle" : "unavailable", Headline = hasAccount ? "等待读取所选账号" : "未找到可选微信账号",
                 Detail = hasAccount ? "每个账号的历史分别读取和显示，切换账号会清空之前的列表与筛选。" : "请先登录微信并确认本机数据目录。",
                 ClientVersion = versionValue.Text, Coverage = "尚未验证", LastSuccess = "尚无"
             });
@@ -548,20 +646,38 @@ namespace WechatMentions
                 return;
             }
             isReading = status.IsRefreshing;
+            retainsPreviousResult = current != null && (isReading || status.RetainsPreviousResult);
             statusHeadline.Text = String.IsNullOrWhiteSpace(status.Headline) ? "历史读取状态未知" : status.Headline;
             statusDetail.Text = status.Detail ?? "当前无法确认历史消息的数据来源。";
-            if (isReading && current != null) statusDetail.Text += "\n下方保留上次读取结果；本次读取尚未完成。";
+            if (retainsPreviousResult && statusDetail.Text.IndexOf("上次", StringComparison.Ordinal) < 0)
+                statusDetail.Text += "\n列表保留上次结果；结果时间与计数未更新。";
             versionValue.Text = String.IsNullOrWhiteSpace(status.ClientVersion) ? "未检测到" : status.ClientVersion;
-            coverageValue.Text = !String.IsNullOrWhiteSpace(status.Coverage) ? status.Coverage : (current == null ? "尚未验证" : current.Coverage);
-            lastSuccessValue.Text = !String.IsNullOrWhiteSpace(status.LastSuccess) ? status.LastSuccess : (current == null ? "尚无" : current.LastSuccess);
+            coverageValue.Text = retainsPreviousResult ? current.Coverage : !String.IsNullOrWhiteSpace(status.Coverage) ? status.Coverage : (current == null ? "尚未验证" : current.Coverage);
+            lastSuccessValue.Text = retainsPreviousResult ? current.LastSuccess : !String.IsNullOrWhiteSpace(status.LastSuccess) ? status.LastSuccess : (current == null ? "尚无" : current.LastSuccess);
             string state = status.State ?? "unavailable";
-            stateCaption.Text = isReading ? "数据状态 · 正在读取" : state == "ready" ? "数据状态 · 本次读取完成" : state == "partial" ? "数据状态 · 结果不完整" : "数据状态 · 当前不可用";
+            stateCaption.Text = "数据状态 · " + (status.IsCancelling ? "正在取消读取" : isReading ? "正在读取"
+                : state == "ready" ? "本次读取完成" : state == "partial" ? "部分消息读取失败"
+                : state == "auxiliary" ? "读取完成，部分信息获取失败" : state == "limit" ? "已达到本次读取上限"
+                : state == "cancelled" ? "本次读取已取消" : state == "idle" ? "尚未读取" : "本次未能读取");
             refreshButton.Text = isReading ? "读取中…" : current == null ? "读取历史" : "刷新历史";
             refreshButton.Enabled = !isReading;
             cancelButton.Visible = isReading;
-            if (!isReading) { cancelButton.Text = "取消读取"; cancelButton.Enabled = true; }
-            statusCard.BackColor = isReading || state == "ready" ? WechatTheme.CardSoft : WechatTheme.Warning;
+            cancelButton.Text = status.IsCancelling ? "正在取消…" : "取消读取";
+            cancelButton.Enabled = !status.IsCancelling;
+            bool warning = !isReading && (state == "partial" || state == "auxiliary" || state == "limit" || state == "unavailable");
+            statusCard.BackColor = warning ? WechatTheme.Warning : isReading || state == "ready" ? WechatTheme.CardSoft : WechatTheme.Card;
+            stateCaption.ForeColor = warning ? WechatTheme.WarningText : state == "ready" || isReading ? Green : Muted;
+            readDetailsText.Text = !String.IsNullOrWhiteSpace(status.ReadDetails) ? status.ReadDetails
+                : (current != null && !String.IsNullOrWhiteSpace(current.ReadDetails) ? current.ReadDetails + "\r\n\r\n" : "")
+                    + stateCaption.Text + "\r\n" + statusDetail.Text + "\r\n仅覆盖当前电脑保存且可读取的历史。";
+            if (retainsPreviousResult && !String.IsNullOrWhiteSpace(current.ReadDetails)
+                && readDetailsText.Text.IndexOf(current.ReadDetails, StringComparison.Ordinal) < 0)
+                readDetailsText.AppendText("\r\n\r\n列表保留上次结果 · " + current.LastSuccess + "\r\n" + current.ReadDetails);
+            if (current == null)
+                resultCaption.Text = isReading ? "正在读取，暂无可展示结果" : state == "cancelled" ? "本次读取已取消，暂无可展示结果"
+                    : state == "idle" ? "尚未读取历史，不能据此判断是否有人 @ 过你" : "本次未能读取，暂无可展示结果";
             UpdateResultCaption();
+            ArrangeStatusCard();
         }
 
         public void SetHistory(HistoryResult result)
@@ -574,6 +690,8 @@ namespace WechatMentions
             GroupItem oldGroup = groups.SelectedItem as GroupItem;
             string oldId = accountChanged || oldGroup == null ? null : oldGroup.Id;
             current = result;
+            retainsPreviousResult = false;
+            readDetailsText.Text = result.ReadDetails ?? "当前结果未提供详细读取统计。仅覆盖当前电脑保存且可读取的历史。";
             UpdateWindowTitle();
             updatingFilters = true;
             try
@@ -603,6 +721,9 @@ namespace WechatMentions
             if (IsDisposed) return;
             if (InvokeRequired) { BeginInvoke(new Action<string>(ClearHistory), reason); return; }
             current = null;
+            retainsPreviousResult = false;
+            readDetailsText.Text = reason ?? "尚未读取历史。";
+            SetReadingDetailsExpanded(false);
             UpdateWindowTitle();
             filtered.Clear();
             page = 0;
@@ -694,11 +815,17 @@ namespace WechatMentions
         private void UpdateResultCaption()
         {
             if (current == null) return;
-            string scope = current.Complete ? "已读取范围" : "本次已取得范围（不完整）";
-            resultCaption.Text = filtered.Count == 0
-                ? scope + "内暂无符合筛选的提及"
-                : String.Format("{0} · 筛选 {1} 条 · 每页 {2} 条", scope, filtered.Count, PageSize);
-            if (isReading) resultCaption.Text = "上次结果 · " + resultCaption.Text;
+            if (start.Checked && end.Checked && start.Value.Date > end.Value.Date)
+                resultCaption.Text = "开始日期不能晚于结束日期，请调整日期筛选。";
+            else if (filtered.Count == 0)
+            {
+                bool hasTypeMatches = (current.Records ?? new List<HistoryRecord>()).Any(record =>
+                    record.MentionType == "direct" || record.MentionType == "direct+all" || (everyone.Checked && record.MentionType == "all"));
+                resultCaption.Text = hasTypeMatches ? "当前筛选下没有匹配记录"
+                    : everyone.Checked ? "本次未找到可确认的提及消息" : "本次未找到可确认的直接 @我消息";
+            }
+            else resultCaption.Text = String.Format("本机已读取结果 · 筛选 {0} 条 · 每页 {1} 条", filtered.Count, PageSize);
+            if (retainsPreviousResult) resultCaption.Text = "列表保留上次结果 · " + resultCaption.Text;
         }
 
         private void ShowSelectedBody()

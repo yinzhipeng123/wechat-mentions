@@ -14,11 +14,25 @@ namespace WechatMentions
         public string Coverage { get; set; }
         public string LastSuccess { get; set; }
         public bool IsRefreshing { get; set; }
+        public string ReadDetails { get; set; }
+        public bool RetainsPreviousResult { get; set; }
+        public bool IsCancelling { get; set; }
+
+        public static SourceStatus FromResult(HistoryResult result, string version)
+        {
+            if (result == null) throw new ArgumentNullException("result");
+            return new SourceStatus {
+                State = String.IsNullOrEmpty(result.ReadState) ? "unavailable" : result.ReadState,
+                Headline = result.Records != null && result.Records.Count > 0 ? "已找到历史提及" : "本次未找到可确认的提及消息",
+                Detail = result.Summary, ClientVersion = version, Coverage = result.Coverage,
+                LastSuccess = result.LastSuccess, ReadDetails = result.ReadDetails
+            };
+        }
 
         public static SourceStatus Unavailable(string version, bool running)
         {
             return new SourceStatus {
-                State = "unavailable", Headline = "尚未读取历史消息",
+                State = "idle", Headline = "尚未读取历史消息",
                 Detail = running
                     ? "已检测到微信。点击读取历史，核对当前账号并查询本机历史提及。"
                     : "未检测到运行中的微信。请启动并登录微信后，点击读取历史。",

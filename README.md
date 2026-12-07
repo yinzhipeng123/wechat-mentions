@@ -2,7 +2,7 @@
 
 Windows 个人微信的历史消息助手：汇总 @我、查看待回复联系人，并备份文件与照片。
 
-**当前稳定版：0.10.0｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
+**当前源码版本：0.10.1｜Windows x64｜个人微信 4.2.0.53｜.NET Framework 4.8**
 
 ## 产品主页
 
@@ -59,16 +59,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 默认构建会运行测试、编译主程序和更新程序、打包读取组件并准备图片解码组件。首次构建需要联网安装依赖和下载固定版本的 FFmpeg，请使用上方完整构建命令。
 
-在 0.10.0 源码目录构建成功后得到以下文件；其他版本按其构建脚本中的版本号输出：
+在 0.10.1 源码目录构建成功后得到以下文件；其他版本按其构建脚本中的版本号输出：
 
 ```text
-dist/WechatMentions-0.10.0/                 # 可直接运行的完整程序目录
-dist/WechatMentions-0.10.0-win-x64.zip      # 便携包
-dist/WechatMentions-0.10.0-win-x64.zip.sha256
+dist/WechatMentions-0.10.1/                 # 可直接运行的完整程序目录
+dist/WechatMentions-0.10.1-win-x64.zip      # 便携包
+dist/WechatMentions-0.10.1-win-x64.zip.sha256
 ```
 
 ## 隐私与第三方组件
 
-消息和附件在本机处理。更新功能仅访问 GitHub / Gitee 上固定的 `yinzhipeng123/wechat-mentions` 仓库及其发行资产，不上传微信数据。主窗口底部提供 TeamBotGo 官网入口，仅在点击或按 Enter 后由系统浏览器访问，不会自动打开。发布的源码与便携包不包含个人微信账号、聊天记录、备份文件或本机配置。运行时设置与临时读取文件位于 `%LOCALAPPDATA%\WechatMentions`，备份文件与收发清单位于所选备份目录；清理方式见 [使用说明](docs/usage.md#数据处理与移除)。
+消息和附件在本机处理。更新功能仅访问 GitHub / Gitee 上固定的 `yinzhipeng123/wechat-mentions` 仓库及其发行资产，不上传微信数据。主窗口底部提供“AI工作空间 · teambotgo.com”入口，仅在点击或按 Enter 后由系统浏览器访问；链接携带三个固定 UTM 来源标识，不包含微信数据、设备或安装标识，软件不额外发送统计请求。发布的源码与便携包不包含个人微信账号、聊天记录、备份文件或本机配置。运行时设置与临时读取文件位于 `%LOCALAPPDATA%\WechatMentions`，备份文件与收发清单位于所选备份目录；清理方式见 [使用说明](docs/usage.md#数据处理与移除)。
 
-本项目是独立第三方工具，与腾讯或微信官方无关联。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。版本变化见 [0.10.0 发布说明](docs/releases/v0.10.0.md)。
+本项目是独立第三方工具，与腾讯或微信官方无关联。程序包保留第三方许可证；图片组件说明见 [FFmpeg 依赖文档](docs/ffmpeg-dependency.md)，对应组件源码与构建资料可从 [v0.4.0 Releases](https://github.com/yinzhipeng123/wechat-mentions/releases/tag/v0.4.0) 获取。源码版本变化见 [0.10.1 版本说明](docs/releases/v0.10.1.md)。

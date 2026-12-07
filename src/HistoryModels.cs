@@ -53,7 +53,12 @@ namespace WechatMentions
         public string Coverage { get; set; }
         public string LastSuccess { get; set; }
         public string Summary { get; set; }
+        // Execution completion only; does not promise complete mention evidence or all-device history.
         public bool Complete { get; set; }
+        public string ReadState { get; set; }
+        public int FilesRead { get; set; }
+        public int FilesTotal { get; set; }
+        public string ReadDetails { get; set; }
         public int DirectCount { get; set; }
         public int AllCount { get; set; }
         public int UnknownCount { get; set; }

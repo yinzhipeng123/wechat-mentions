@@ -94,8 +94,18 @@ namespace WechatMentions
                 "@小林 体验活动的照片收到了吗？可以挑几张做展示。"
             };
             var result = new HistoryResult {
-                AccountId = AccountId, AccountName = AccountName, Complete = true,
-                DirectCount = messages.Length, ScannedCount = 286,
+                AccountId = AccountId, AccountName = AccountName, Complete = true, ReadState = "ready",
+                FilesRead = 1, FilesTotal = 1,
+                DirectCount = messages.Length, UnknownCount = 180, ScannedCount = 286,
+                Summary = "已确认直接 @我 8 条，@所有人 0 条；扫描 286 条群消息。\r\n"
+                    + "仅显示已确认的 @消息；部分消息缺少可识别的 @标识，无法判断是否提及你。\r\n"
+                    + "仅覆盖当前电脑保存且可读取的历史。",
+                ReadDetails = "演示数据 · 以下人物、账号与统计均为虚构。\r\n"
+                    + "扫描群消息：286 条\r\n已确认直接 @我：8 条\r\n已确认 @所有人：0 条\r\n"
+                    + "无法判断提及对象：180 条\r\n已读/目标消息分库：1/1\r\n结果时间：2026-11-18 18:00:00\r\n"
+                    + "本次读取异常：无\r\n"
+                    + "无法判断的消息可能包含普通群消息，不代表遗漏同等数量的 @消息；仅凭此数量无法判断实际遗漏多少条。\r\n"
+                    + "直接提及与所有人提及可能重叠，不能相加为互异消息总数。\r\n仅覆盖当前电脑保存且可读取的历史。",
                 Coverage = "演示范围：1 个消息分库 · 5 个群聊\n2026-11-17 至 2026-11-18", LastSuccess = "2026-11-18 18:00:00",
                 ReplyCoverage = "演示数据；只展示界面功能，不代表真实聊天记录。",
                 Records = messages.Select((body, index) => new HistoryRecord {
@@ -113,11 +123,7 @@ namespace WechatMentions
                 form.AllowClose = true;
                 form.SetAccounts(Accounts(), AccountId);
                 form.SetHistory(result);
-                form.SetStatus(new SourceStatus {
-                    State = "ready", Headline = "已找到历史提及", ClientVersion = "4.2.0.53",
-                    Detail = "演示：从 286 条群消息中整理出 8 条直接 @我的消息。可按群聊、日期和回复状态筛选，再查看完整正文。",
-                    Coverage = result.Coverage, LastSuccess = result.LastSuccess
-                });
+                form.SetStatus(SourceStatus.FromResult(result, "4.2.0.53"));
                 Prepare(form, new Size(1800, 1180));
                 Save(form, Path.Combine(directory, "history-main-demo.png"));
                 form.Close();

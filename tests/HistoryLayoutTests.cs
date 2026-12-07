@@ -59,7 +59,7 @@ namespace WechatMentions
 
         private static SourceStatus Status(bool reading)
         {
-            return new SourceStatus { State = "partial", IsRefreshing = reading,
+            return new SourceStatus { State = reading ? "reading" : "partial", IsRefreshing = reading,
                 Headline = reading ? "正在刷新历史提及" : "历史提及已读取，部分来源需核实",
                 Detail = "本次已取得的提及可以继续查看。部分消息分库或发送状态尚未验证，显示结果仅代表本机当前可读范围，请结合完整正文和回复依据核实。",
                 ClientVersion = "4.2.0.53", Coverage = Sample().Coverage, LastSuccess = "2026-11-28 21:30:00" };
@@ -123,7 +123,10 @@ namespace WechatMentions
         private static void Layout(HistoryForm form, string context)
         {
             Rectangle area = Screen.FromControl(form).WorkingArea;
-            Check(form.Width <= area.Width && form.Height <= area.Height, context + " window fits display work area");
+            Rectangle client = form.RectangleToScreen(form.ClientRectangle);
+            Check(form.WindowState == FormWindowState.Maximized ? area.Contains(client)
+                : form.Width <= area.Width && form.Height <= area.Height,
+                context + " window content fits display work area");
             FooterLayout(form, context);
             foreach (Button button in Descendants(form).OfType<Button>().Where(value => value.Visible))
             {
@@ -135,7 +138,7 @@ namespace WechatMentions
             }
             foreach (string name in new[] { "statusHeadline", "statusDetail", "stateCaption", "replyDetail", "pageCaption" })
                 LabelFits(Field<Label>(form, name), context);
-            LabelFits(Named<LinkLabel>(form, "访问 TeamBotGo 官网"), context + " website");
+            LabelFits(Named<LinkLabel>(form, "访问 AI工作空间官网"), context + " website");
             foreach (Label label in Descendants(form).OfType<Label>().Where(value =>
                 value.Text == "群聊" || value.Text.StartsWith("开始日期") || value.Text.StartsWith("结束日期")
                 || value.Text == "回复状态")) LabelFits(label, context + " filter caption");
@@ -173,7 +176,7 @@ namespace WechatMentions
 
         private static void FooterLayout(HistoryForm form, string context)
         {
-            LinkLabel website = Named<LinkLabel>(form, "访问 TeamBotGo 官网");
+            LinkLabel website = Named<LinkLabel>(form, "访问 AI工作空间官网");
             Control[] footerControls = new Control[] { website, Named<Button>(form, "文件与照片备份"),
                 Named<Button>(form, "沟通助手"), Named<Button>(form, "检查更新") };
             foreach (Control control in footerControls)
@@ -198,11 +201,40 @@ namespace WechatMentions
                 || control.GetType().Name == "CatTitleLabel"), context + " main window contains no pet text or title badge");
         }
 
+        private static void ReadingButtons(HistoryForm form, string context)
+        {
+            Button refresh = Field<Button>(form, "refreshButton");
+            Button cancel = Field<Button>(form, "cancelButton");
+            Rectangle restingBounds = refresh.RectangleToScreen(refresh.ClientRectangle);
+            form.SetStatus(Status(true)); Drain();
+            Rectangle readingBounds = refresh.RectangleToScreen(refresh.ClientRectangle);
+            Rectangle cancelBounds = cancel.RectangleToScreen(cancel.ClientRectangle);
+            Check(refresh.Size == cancel.Size && readingBounds.Left == cancelBounds.Left
+                && readingBounds.Right == cancelBounds.Right, context + " reading and cancel buttons have equal size and aligned edges");
+            Check(cancelBounds.Top > readingBounds.Bottom, context + " reading buttons have a positive vertical gap");
+            Check(restingBounds.Left == readingBounds.Left && restingBounds.Size == readingBounds.Size,
+                context + " revealing cancel preserves the main button horizontal position and size");
+            Check(!refresh.Enabled && cancel.Enabled, context + " reading disables duplicate reads and permits cancellation");
+            Check(refresh.TextAlign == ContentAlignment.MiddleCenter && cancel.TextAlign == ContentAlignment.MiddleCenter,
+                context + " action text is centered");
+            FullControl(refresh, context + " reading main button");
+            FullControl(cancel, context + " reading cancel button");
+            cancel.PerformClick(); Drain();
+            Rectangle cancellingBounds = cancel.RectangleToScreen(cancel.ClientRectangle);
+            Check(!cancel.Enabled && cancel.Text == "正在取消…", context + " cancellation prevents duplicate clicks");
+            Check(cancel.Size == refresh.Size && cancellingBounds.Left == readingBounds.Left,
+                context + " cancelling text preserves button alignment");
+            form.SetStatus(Status(false)); Drain();
+            Rectangle restoredBounds = refresh.RectangleToScreen(refresh.ClientRectangle);
+            Check(!cancel.Visible && refresh.Enabled && restoredBounds.Left == restingBounds.Left
+                && restoredBounds.Size == restingBounds.Size, context + " completion restores the same main button geometry");
+        }
+
         private static void WebsiteEntry(HistoryForm form, List<ProcessStartInfo> launches)
         {
-            LinkLabel website = Named<LinkLabel>(form, "访问 TeamBotGo 官网");
+            LinkLabel website = Named<LinkLabel>(form, "访问 AI工作空间官网");
             Check(launches.Count == 0, "constructing, showing and resizing the main window never opens the website");
-            Check(website.Text.Contains("TeamBotGo · 团队桌面工作空间") && website.Text.Contains("teambotgo.com"),
+            Check(website.Text == "AI工作空间 · teambotgo.com",
                 "website entry identifies the product and its destination");
             Check(website.AccessibleRole == AccessibleRole.Link
                 && website.AccessibleDescription.Contains("https://teambotgo.com"), "website exposes an accessible destination");
@@ -219,8 +251,9 @@ namespace WechatMentions
                 .Invoke(website, new object[] { new LinkLabelLinkClickedEventArgs(website.Links[0]) });
             Check(launches.Count == 2, "pointer link activation opens the website once");
             foreach (ProcessStartInfo launch in launches)
-                Check(launch.FileName == "https://teambotgo.com" && launch.UseShellExecute && launch.Verb == "open"
-                    && String.IsNullOrEmpty(launch.Arguments), "website opens exactly the HTTPS homepage in the system browser");
+                Check(launch.FileName == "https://teambotgo.com/?utm_source=wechat_mentions&utm_medium=desktop_app&utm_campaign=app_footer"
+                    && launch.UseShellExecute && launch.Verb == "open" && String.IsNullOrEmpty(launch.Arguments),
+                    "website opens the HTTPS homepage with only the fixed app UTM parameters in the system browser");
             Check(Field<Label>(form, "statusDetail").ContextMenuStrip != null
                 && Named<TextBox>(form, "选中消息的完整正文").ContextMenuStrip != null,
                 "existing status and message text copy actions are preserved");
@@ -269,10 +302,12 @@ namespace WechatMentions
                     Size initialSize = form.Size;
                     Typography(form, comparison);
                     Layout(form, "default");
+                    ReadingButtons(form, "default");
                     if (args.Contains("--screenshots")) Screenshot(form, "default");
                     form.Size = form.MinimumSize; Drain();
                     if (args.Contains("--screenshots")) Screenshot(form, "minimum");
                     Layout(form, "minimum");
+                    ReadingButtons(form, "minimum");
                     form.SetStatus(Status(true)); Drain();
                     FullControl(Field<Button>(form, "cancelButton"), "minimum refreshing");
                     LabelFits(Field<Label>(form, "statusDetail"), "minimum refreshing long status");
@@ -280,6 +315,10 @@ namespace WechatMentions
                     form.SetStatus(Status(false));
                     form.Size = initialSize; Drain();
                     Layout(form, "restored after minimum");
+                    form.WindowState = FormWindowState.Maximized; Drain();
+                    Layout(form, "maximized");
+                    ReadingButtons(form, "maximized");
+                    form.WindowState = FormWindowState.Normal; Drain();
                     form.Close(); comparison.Close();
                 }
                 Console.WriteLine("History layout tests passed: " + assertions + " assertions; synthetic data only.");

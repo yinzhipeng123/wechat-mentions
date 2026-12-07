@@ -30,7 +30,7 @@ namespace WechatMentions
                 Assert(DisplayPolicy.Clamp(new Point(-3000,-900), new Size(66,66), new Rectangle(-1920,0,1920,1040)) == new Point(-1920,0), "negative monitor origin");
                 Assert(DisplayPolicy.Clamp(new Point(10,10), new Size(100,100), new Rectangle(0,0,50,50)) == new Point(0,0), "small screen bounds");
                 SourceStatus unknown = SourceStatus.Unavailable("4.2.0.53", true);
-                Assert(unknown.State == "unavailable" && unknown.Coverage == "未验证" && unknown.LastSuccess == "尚无", "no false zero or coverage");
+                Assert(unknown.State == "idle" && unknown.Coverage == "未验证" && unknown.LastSuccess == "尚无", "not-yet-read has no false zero or coverage");
                 Assert(SourceStatus.Unavailable(null, false).Detail.Contains("未检测到"), "not running explained");
                 TestHistoryFilter();
                 TestWorkerProtocol();
@@ -136,7 +136,7 @@ namespace WechatMentions
             Assert(!result.Complete, "incomplete file count overrides helper complete flag");
             object unknown = serializer.Deserialize(json.Replace("\"unknown\":0", "\"unknown\":3"), eventType);
             HistoryResult partial = (HistoryResult)convert.Invoke(null, new[] { eventType.GetProperty("data").GetValue(unknown, null) });
-            Assert(!partial.Complete && partial.UnknownCount == 3, "unknown records prevent complete result");
+            Assert(!partial.Complete && partial.UnknownCount == 3 && partial.ReadState == "partial", "file coverage failure remains visible with unknown mention evidence");
             object update = serializer.Deserialize("{\"type\":\"progress\",\"stage\":\"snapshot\",\"current\":2,\"total\":3}", eventType);
             SourceStatus state = (SourceStatus)progress.Invoke(null, new[] { update, "4.2.0.53" });
             Assert(state.IsRefreshing && state.State == "reading" && state.Detail.Contains("2 / 3"), "worker progress marshals stage and counts");
@@ -227,7 +227,7 @@ namespace WechatMentions
                 typeof(MentionsContext).GetMethod("CheckIdentity", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(context, new object[] { true });
                 Assert(GetField(context, "lastResult") == null && GetField(context, "resultSource") == null, "new reader source cannot hide stale displayed account binding");
                 Assert((bool)GetField(context, "identityInvalidated") && (bool)GetField(active, "cancelled"), "stale displayed identity cancels active read");
-                Assert(Descendants(form).OfType<DataGridView>().Single().Rows.Count == 0 && Descendants(form).OfType<TextBox>().Single().Text.Length == 0, "identity invalidation clears visible records and body");
+                Assert(Descendants(form).OfType<DataGridView>().Single().Rows.Count == 0 && Descendants(form).OfType<TextBox>().Single(c => c.AccessibleName == "选中消息的完整正文").Text.Length == 0, "identity invalidation clears visible records and body");
                 // This context was never constructed; dispose only the explicit test controls above.
                 GC.SuppressFinalize(context);
             }
@@ -269,7 +269,7 @@ namespace WechatMentions
             DateTimePicker end = controls.OfType<DateTimePicker>().Single(c => c.AccessibleName.StartsWith("结束"));
             CheckBox all = controls.OfType<CheckBox>().Single();
             DataGridView grid = controls.OfType<DataGridView>().Single();
-            TextBox body = controls.OfType<TextBox>().Single();
+            TextBox body = controls.OfType<TextBox>().Single(c => c.AccessibleName == "选中消息的完整正文");
             Button previous = controls.OfType<Button>().Single(c => c.Text == "上一页");
             Button next = controls.OfType<Button>().Single(c => c.Text == "下一页");
             Button refresh = controls.OfType<Button>().Single(c => c.AccessibleName == "读取或刷新历史提及");
@@ -292,7 +292,7 @@ namespace WechatMentions
             Assert(((HistoryRecord)grid.Rows[0].Tag).Id == "204", "first page newest record first");
             Assert(body.ReadOnly && body.Text == "合成测试正文 204", "selected full body visible and read-only");
             Assert(!previous.Enabled && next.Enabled, "first-page navigation bounds");
-            Assert(controls.Any(c => c.Text.Contains("筛选 205 条") && c.Text.Contains("不完整")), "count and partial coverage shown");
+            Assert(controls.Any(c => c.Text.Contains("筛选 205 条") && c.Text.Contains("本机已读取结果")), "count and local result scope shown");
             Click(next);
             Assert(grid.Rows.Count == 100 && ((HistoryRecord)grid.Rows[0].Tag).Id == "104", "second page starts at correct record");
             Assert(previous.Enabled && next.Enabled, "middle-page navigation");
@@ -325,16 +325,16 @@ namespace WechatMentions
             SourceStatus reading = new SourceStatus { State = "reading", IsRefreshing = true, Headline = "正在读取", Detail = "合成测试进度", ClientVersion = "4.2.0.53" };
             form.SetStatus(reading);
             Assert(!refresh.Enabled && grid.Rows.Count == 100, "reading keeps existing page and disables refresh");
-            Assert(controls.Any(c => c.Text.Contains("上次结果")) && controls.Any(c => c.Text.Contains("本次读取尚未完成")), "reading clearly marks old result");
+            Assert(controls.Any(c => c.Text.Contains("上次结果")) && controls.Any(c => c.Text.Contains("结果时间与计数未更新")), "reading clearly marks old result and unchanged batch");
             int cancellations = 0;
             form.CancelRequested += delegate { cancellations++; };
             Click(cancel);
             Assert(cancellations == 1 && !cancel.Enabled && cancel.Text == "正在取消…", "cancel emits once and prevents repeated click");
             form.SetStatus(new SourceStatus { State = "partial", Headline = "读取已取消", Detail = "仅保留之前读取结果", ClientVersion = "4.2.0.53" });
             Assert(refresh.Enabled && grid.Rows.Count == 100, "cancel completion preserves prior data and enables refresh");
-            Assert(controls.Any(c => c.Text == "数据状态 · 结果不完整"), "partial state distinct");
+            Assert(controls.Any(c => c.Text == "数据状态 · 部分消息读取失败"), "partial failure state distinct");
             form.SetStatus(SourceStatus.Unavailable("4.2.0.53", true));
-            Assert(grid.Rows.Count == 100 && controls.Any(c => c.Text == "数据状态 · 当前不可用"), "unavailable keeps previous data with explicit failure state");
+            Assert(grid.Rows.Count == 100 && controls.Any(c => c.Text == "数据状态 · 尚未读取"), "probe is explicitly not-yet-read and does not fabricate a completed scan");
             all.Checked = true;
             start.Value = day;
             start.Checked = true;
@@ -352,9 +352,9 @@ namespace WechatMentions
             Assert(!next.Enabled && !previous.Enabled && refresh.Enabled, "clear disables paging but allows fresh read");
             Assert(controls.Any(c => c.Text == "账号已变化，请重新读取") && controls.Any(c => c.Text == "尚无"), "clear reason and no prior success metadata");
             form.SetHistory(new HistoryResult { AccountId = "synthetic-account-b", Records = new List<HistoryRecord>(), Complete = false });
-            Assert(controls.Any(c => c.Text.Contains("不完整") && c.Text.Contains("暂无符合筛选")), "partial empty differs from complete empty");
+            Assert(controls.Any(c => c.Text.Contains("本次未找到可确认的直接 @我消息")), "empty result is explicitly limited to confirmable direct mentions");
             form.SetHistory(new HistoryResult { AccountId = "synthetic-account-b", Records = new List<HistoryRecord>(), Complete = true });
-            Assert(controls.Any(c => c.Text == "已读取范围内暂无符合筛选的提及"), "empty claim limited to read range");
+            Assert(controls.Any(c => c.Text == "本次未找到可确认的直接 @我消息"), "completed reading does not imply account-wide absence of mentions");
             Assert(!controls.Any(c => c.Text.Contains("查看原消息") || c.Text.Contains("全部历史中从未")), "no unverified locator or global empty claim");
         }
 
@@ -368,7 +368,7 @@ namespace WechatMentions
                 DateTimePicker[] dates = controls.OfType<DateTimePicker>().ToArray();
                 CheckBox all = controls.OfType<CheckBox>().Single();
                 DataGridView grid = controls.OfType<DataGridView>().Single();
-                TextBox body = controls.OfType<TextBox>().Single();
+                TextBox body = controls.OfType<TextBox>().Single(c => c.AccessibleName == "选中消息的完整正文");
                 int selectionEvents = 0;
                 form.AccountSelectionChanged += delegate {
                     selectionEvents++;
@@ -510,7 +510,7 @@ namespace WechatMentions
                 Assert(!(bool)isCurrent.Invoke(context, new object[] { 2, "synthetic-account-b" }), "cancel rejects already-completed same-account callback from prior generation");
                 Assert((bool)GetField(oldWorker, "cancelled"), "cancel requests old worker termination");
                 Assert(accounts.Enabled && form.SelectedAccountId == "synthetic-account-b", "cancel preserves selected account and selector remains usable");
-                Assert(refresh.Enabled && Descendants(form).Any(c => c.Text == "读取已取消"), "cancel immediately leaves busy UI");
+                Assert(!refresh.Enabled && Descendants(form).Any(c => c.Text == "正在取消读取"), "cancel remains explicit until worker cleanup completes");
                 // Keep the old read active so RefreshStatus can only queue a retry, never start real I/O.
                 refreshStatus.Invoke(context, null);
                 Assert((bool)GetField(context, "pendingRead"), "immediate refresh after cancel queues a retry during old-worker cleanup");
@@ -518,7 +518,7 @@ namespace WechatMentions
                 Assert(!refresh.Enabled && accounts.Enabled && Descendants(form).Any(c => c.Text == "准备重新读取"), "queued retry shows busy status while account selection remains available");
                 Assert(!(bool)isCurrent.Invoke(context, new object[] { 2, "synthetic-account-b" }), "queued retry cannot revive a cancelled callback generation");
                 cancel.Invoke(context, null);
-                Assert(!(bool)GetField(context, "pendingRead") && refresh.Enabled, "second cancel removes immediate retry before old cleanup");
+                Assert(!(bool)GetField(context, "pendingRead") && !refresh.Enabled, "second cancel removes queued retry while cleanup remains pending");
                 // Complete the old worker synthetically, then run the same pending-read gate as its finally block.
                 SetField(context, "refreshing", false);
                 SetField(context, "reader", null);
@@ -534,7 +534,7 @@ namespace WechatMentions
                 Assert(!(bool)GetField(context, "userCancelled") && (bool)GetField(context, "pendingRead"), "new explicit selection can supersede prior cancel");
                 Assert(accounts.Enabled && form.SelectedAccountId == "synthetic-account-a", "account remains selectable after cancelling queued read");
                 cancel.Invoke(context, null);
-                Assert((bool)GetField(context, "userCancelled") && !(bool)GetField(context, "pendingRead") && refresh.Enabled, "cancel during account-loading gate removes auto-read intent");
+                Assert((bool)GetField(context, "userCancelled") && !(bool)GetField(context, "pendingRead") && !refresh.Enabled, "cancel during account-loading cleanup removes auto-read intent");
                 refreshStatus.Invoke(context, null);
                 Assert(!(bool)GetField(context, "userCancelled") && (bool)GetField(context, "pendingRead"), "explicit refresh during account loading restores read intent after cancellation");
                 Assert(GetField(context, "reader") == null && (bool)GetField(context, "accountsLoading"), "account-loading retry waits for catalog without starting a worker");
@@ -542,13 +542,24 @@ namespace WechatMentions
                 Assert(!(bool)GetField(context, "pendingRead"), "catalog-loading retry remains cancellable");
                 HistoryResult previous = new HistoryResult {
                     AccountId = "synthetic-account-a", Records = new List<HistoryRecord> { Record("prior", "group-a", new DateTime(2026, 10, 1), "direct") },
-                    Coverage = "合成旧范围", LastSuccess = "合成成功时间"
+                    Coverage = "合成旧范围", LastSuccess = "合成成功时间", ReadDetails = "合成旧批次：扫描286条、未知180条"
                 };
                 form.SetHistory(previous);
                 SetField(context, "lastResult", previous);
                 cancel.Invoke(context, null);
                 Assert(Descendants(form).OfType<DataGridView>().Single().Rows.Count == 1, "same-account previous result survives cancelled refresh");
                 Assert(Descendants(form).Any(c => c.Text == "合成旧范围") && Descendants(form).Any(c => c.Text == "合成成功时间"), "cancel preserves previous coverage and last-success metadata");
+                MethodInfo previousStatus = typeof(MentionsContext).GetMethod("WithPreviousResult", BindingFlags.Instance | BindingFlags.NonPublic);
+                SourceStatus failedRefresh = (SourceStatus)previousStatus.Invoke(context, new object[] { new SourceStatus { State = "unavailable", Headline = "合成刷新失败", Detail = "本次读取未完成" } });
+                Assert(failedRefresh.RetainsPreviousResult && failedRefresh.ReadDetails.Contains(previous.ReadDetails)
+                    && failedRefresh.LastSuccess == previous.LastSuccess && failedRefresh.Coverage == previous.Coverage,
+                    "failed request keeps old batch details and time independently from execution state");
+                SetField(context, "accountsLoading", false);
+                typeof(MentionsContext).GetMethod("ShowCancelledStatus", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(context, null);
+                Assert(refresh.Enabled && Descendants(form).Any(c => c.Text == "数据状态 · 本次读取已取消"), "cleanup completion restores refresh and final cancelled caption");
+                SetField(context, "lastResult", new HistoryResult { AccountId = "synthetic-account-b", ReadDetails = "不得出现的另一账号结果" });
+                SourceStatus wrongAccount = (SourceStatus)previousStatus.Invoke(context, new object[] { new SourceStatus { State = "reading", Detail = "合成进度" } });
+                Assert(!wrongAccount.RetainsPreviousResult && !wrongAccount.ReadDetails.Contains("不得出现"), "retained result helper rejects another account's batch");
                 GC.SuppressFinalize(context);
             }
         }
