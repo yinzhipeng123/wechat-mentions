@@ -36,7 +36,14 @@ namespace WechatMentions
     // All records stay in memory. The private helper pipe is never copied to a log.
     internal sealed class HistoryWorker : IDisposable
     {
-        public const string SupportedVersion = "4.2.0.53";
+        public const string SupportedVersion = "4.2.1.56";
+        public static readonly string[] SupportedVersions = { "4.2.0.53", "4.2.1.56" };
+        public static readonly string SupportedVersionsText = String.Join(" / ", SupportedVersions);
+
+        public static bool IsSupportedVersion(string version)
+        {
+            return !String.IsNullOrEmpty(version) && SupportedVersions.Contains(version, StringComparer.Ordinal);
+        }
         private static readonly object bindingsLock = new object();
         private static readonly Dictionary<int, Tuple<long, string>> verifiedProcesses = new Dictionary<int, Tuple<long, string>>();
         private readonly object sync = new object();
@@ -56,7 +63,7 @@ namespace WechatMentions
 
         public static ReaderSource Detect(bool requireProcess = true)
         {
-            List<ReaderProcess> candidates = new List<ReaderProcess>();
+            List<Tuple<string, ReaderProcess>> candidates = new List<Tuple<string, ReaderProcess>>();
             bool running = false;
             bool unsupported = false;
             foreach (Process process in Process.GetProcessesByName("Weixin"))
@@ -73,11 +80,11 @@ namespace WechatMentions
                             if (!String.Equals(module.ModuleName, "Weixin.dll", StringComparison.OrdinalIgnoreCase)) continue;
                             string dll = module.FileName;
                             string version = FileVersionInfo.GetVersionInfo(dll).FileVersion;
-                            if (version != SupportedVersion || new DirectoryInfo(Path.GetDirectoryName(dll)).Name != SupportedVersion)
+                            if (!IsSupportedVersion(version) || !String.Equals(new DirectoryInfo(Path.GetDirectoryName(dll)).Name, version, StringComparison.Ordinal))
                             { unsupported = true; continue; }
                             string installation = Path.GetDirectoryName(executable).TrimEnd(Path.DirectorySeparatorChar);
                             if (!dll.StartsWith(installation + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                            candidates.Add(new ReaderProcess { pid = process.Id, dll = dll, Started = process.StartTime.ToUniversalTime().Ticks });
+                            candidates.Add(Tuple.Create(version, new ReaderProcess { pid = process.Id, dll = dll, Started = process.StartTime.ToUniversalTime().Ticks }));
                             break;
                         }
                     }
@@ -96,8 +103,15 @@ namespace WechatMentions
             if (root == null) throw new ReaderException("DATA_ROOT_NOT_FOUND");
             root = Path.GetFullPath(root);
             string stamp = IdentityStamp(root);
-            return new ReaderSource { Root = root, Version = SupportedVersion, IdentityStamp = stamp,
-                Processes = candidates.OrderByDescending(p => p.Started).Take(4).ToList() };
+            string detectedVersion = candidates.Count > 0
+                ? candidates.OrderByDescending(item => item.Item2.Started).First().Item1
+                : SupportedVersion;
+            List<ReaderProcess> matchedProcesses = candidates
+                .Where(item => String.Equals(item.Item1, detectedVersion, StringComparison.Ordinal))
+                .Select(item => item.Item2)
+                .OrderByDescending(p => p.Started).Take(4).ToList();
+            return new ReaderSource { Root = root, Version = detectedVersion, IdentityStamp = stamp,
+                Processes = matchedProcesses };
         }
 
         public static string SourceStamp(ReaderSource source)
@@ -520,7 +534,7 @@ namespace WechatMentions
             switch (code)
             {
                 case "WECHAT_NOT_RUNNING": return "请先启动并登录电脑微信，再点击读取历史。";
-                case "UNSUPPORTED_VERSION": return "当前适配已验证微信 " + SupportedVersion + "；检测到其他版本，已停止读取。";
+                case "UNSUPPORTED_VERSION": return "当前适配已验证微信 " + SupportedVersionsText + "；检测到其他版本，已停止读取。";
                 case "PROCESS_UNAVAILABLE": return "无法只读访问当前微信进程。请确认微信已正常登录，再重新读取。";
                 case "DATA_ROOT_NOT_FOUND": return "未找到本机微信数据目录。可在本工具设置目录的 data-root.txt 中填写 xwechat_files 文件夹的完整路径。";
                 case "HELPER_MISSING": return "缺少 reader 文件夹。请完整解压新版程序包，不要只复制主 EXE。";

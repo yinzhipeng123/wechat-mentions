@@ -126,6 +126,17 @@ class CommunicationWorkerTests(unittest.TestCase):
         self.assertEqual((code, output), (2, [{"type": "error", "code": "ACCOUNT_UNKNOWN"}]))
         recover.assert_not_called()
 
+    def test_supported_versions_both_succeed(self):
+        for version in ("4.2.0.53", "4.2.1.56"):
+            with self.subTest(version=version):
+                config = self.config()
+                config["version"] = version
+                config["processes"] = [{"pid": 123, "dll": str(self.base / version / "Weixin.dll"), "Started": 100}]
+                code, output = self.run_main(config)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(self.result(output)["records"]), 1)
+                self.clean_work()
+
     def test_unsupported_version_is_rejected_before_authentication(self):
         config = self.config()
         config["version"] = "0.0.0.0"

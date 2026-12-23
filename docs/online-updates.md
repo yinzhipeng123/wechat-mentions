@@ -14,7 +14,7 @@
 
 0.5.3 及更早版本需手动完成第一次升级：退出旧工具，完整解压新版后运行 `WechatMentions.exe`。保留所有随包文件，包括 `WechatMentions.Updater.exe`、`reader` 和 `SHA256.txt`。
 
-0.6.0 及更新版本可通过现有更新来源直接升级到 0.10.0，无需逐版安装。0.6.0、0.7.0、0.7.1 的在线更新只访问 GitHub；0.8.0 起可选择 Gitee。若旧版无法连接更新来源，可从 [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.0) 手动下载 `WechatMentions-0.10.0-win-x64.zip`，退出旧工具并解压到新目录运行；原有本机设置、回复标记和备份目录可继续使用。
+0.6.0 及更新版本可通过现有更新来源直接升级到 0.10.2，无需逐版安装。0.6.0、0.7.0、0.7.1 的在线更新只访问 GitHub；0.8.0 起可选择 Gitee。若旧版无法连接更新来源，可从 [Gitee Releases](https://gitee.com/yinzhipeng123/wechat-mentions/releases/tag/v0.10.2) 手动下载 `WechatMentions-0.10.2-win-x64.zip`，退出旧工具并解压到新目录运行；原有本机设置、回复标记和备份目录可继续使用。
 
 ## 来源选择与下载切换
 
@@ -66,8 +66,8 @@
 后续正式 Release 使用 `v主版本.次版本.修订号` 标签，同时上传以下两个资产，名称和版本严格对应：
 
 ```text
-WechatMentions-0.10.0-win-x64.zip
-WechatMentions-0.10.0-win-x64.zip.sha256
+WechatMentions-0.10.2-win-x64.zip
+WechatMentions-0.10.2-win-x64.zip.sha256
 ```
 
-这是 0.10.0 的正式发布包命名。便携 ZIP 根目录直接包含 EXE 和 `reader`，无需额外顶层文件夹。校验文件内容为 `SHA256值  ZIP文件名`，构建脚本自动生成。两个平台使用同一个已验证的 ZIP 和校验文件，保持标签、版本、文件名、大小及 SHA-256 一致；发布后分别验证匿名获取元数据及下载两个资产。不要将本机运行配置、备份、聊天读取临时文件或测试目录加入发行清单。
+这是 0.10.2 的正式发布包命名。便携 ZIP 根目录直接包含 EXE 和 `reader`，无需额外顶层文件夹。校验文件内容为 `SHA256值  ZIP文件名`，构建脚本自动生成。两个平台使用同一个已验证的 ZIP 和校验文件，保持标签、版本、文件名、大小及 SHA-256 一致；发布后分别验证匿名获取元数据及下载两个资产。不要将本机运行配置、备份、聊天读取临时文件或测试目录加入发行清单。

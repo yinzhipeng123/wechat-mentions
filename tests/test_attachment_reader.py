@@ -164,9 +164,16 @@ class AttachmentReaderTests(unittest.TestCase):
         self.assertEqual("missing", event["status"])
         self.assertIsNone(resource)
 
-    def test_unsupported_version(self):
-        with self.assertRaisesRegex(BackupError, "UNSUPPORTED_VERSION"):
-            self.fixture.read(version="4.2.0.54")
+    def test_supported_and_unsupported_versions(self):
+        self.fixture.add()
+        for version in ("4.2.0.53", "4.2.1.56"):
+            with self.subTest(version=version):
+                result = self.fixture.read(version=version)
+                self.assertEqual(len(result["items"]), 1)
+        for bad_version in ("4.2.0.54", "4.2.1.57"):
+            with self.subTest(bad_version=bad_version):
+                with self.assertRaisesRegex(BackupError, "UNSUPPORTED_VERSION"):
+                    self.fixture.read(version=bad_version)
 
     def test_wrong_account_root(self):
         with self.assertRaisesRegex(BackupError, "ACCOUNT_MISMATCH"):

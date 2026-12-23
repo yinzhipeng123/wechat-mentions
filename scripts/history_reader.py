@@ -24,7 +24,7 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 MAX_REPLY_IDENTITIES = 1000000
 
 # The concrete version gate lives in history_worker. Only the message kinds and
-# send-state combinations verified for 4.2.0.53 may become positive evidence.
+# send-state combinations verified for 4.2.0.53 / 4.2.1.56 may become positive evidence.
 REPLY_STATES = frozenset((kind, state, 0) for kind, states in (
     (1, (2, 3)), (3, (2, 3)), (49 + (6 << 32), (3,)),
     (49 + (5 << 32), (2, 3)), (49 + (57 << 32), (2, 3)),

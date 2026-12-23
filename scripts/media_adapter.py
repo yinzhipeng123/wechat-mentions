@@ -1,8 +1,9 @@
 """Version-scoped local image cache decoding; no network or persisted key material.
 
-The V2 layout is independently implemented from the observed 4.2.0.53 cache:
-15-byte header, padded AES prefix, clear middle, single-byte XOR tail. Derived
-materials are accepted only against multiple resources in the selected account.
+The V2 layout is independently implemented from the observed 4.2.0.53 and
+4.2.1.56 caches: 15-byte header, padded AES prefix, clear middle, single-byte
+XOR tail. Derived materials are accepted only against multiple resources in the
+selected account.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from account_identity import account_id_from_folder
 from backup_store import BackupError, checked_child, plain_path, within
 
-SUPPORTED_VERSION = "4.2.0.53"
+SUPPORTED_VERSION = "4.2.1.56"
+SUPPORTED_VERSIONS = frozenset(("4.2.0.53", "4.2.1.56"))
 V2_MAGIC = bytes.fromhex("070856320807")
 MAX_IMAGE_BYTES = 256 * 1024 * 1024
 CHUNK = 1024 * 1024

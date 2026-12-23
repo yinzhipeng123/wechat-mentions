@@ -21,6 +21,8 @@ from account_identity import current_username, discover_accounts, message_source
 from passive_key import recover, ProbeError, ProbeCancelled
 from sqlcipher_snapshot import snapshot_database, SnapshotError
 
+SUPPORTED_VERSIONS = frozenset(("4.2.0.53", "4.2.1.56"))
+
 
 class WorkerCancelled(ProbeCancelled):
     """One non-sensitive cancellation contract for all worker stages."""
@@ -233,7 +235,7 @@ def main():
         emit({"type": "accounts", "accounts": accounts, "defaultAccountId": default})
         return 0
     from history_reader import read_history
-    if config.get("version") != "4.2.0.53":
+    if config.get("version") not in SUPPORTED_VERSIONS:
         emit({"type": "error", "code": "UNSUPPORTED_VERSION"})
         return 2
     explicit = "accountId" in config

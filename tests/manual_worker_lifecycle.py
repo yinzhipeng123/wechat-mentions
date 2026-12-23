@@ -17,13 +17,14 @@ import threading
 import time
 
 
-VERSION = "4.2.0.53"
+SUPPORTED_VERSIONS = ("4.2.0.53", "4.2.1.56")
 
 
 def verified_config(root: Path) -> dict:
     # Repeat the desktop launcher's PID/module/version/path checks in the same
     # local session, keeping the resulting configuration entirely in memory.
     command = r"""
+$supported = @('4.2.0.53', '4.2.1.56')
 $items = @(Get-Process -Name Weixin -ErrorAction SilentlyContinue | ForEach-Object {
     try {
         $exe = $_.MainModule.FileName
@@ -33,15 +34,22 @@ $items = @(Get-Process -Name Weixin -ErrorAction SilentlyContinue | ForEach-Obje
             if ($module.ModuleName -ine 'Weixin.dll') { continue }
             $dll = $module.FileName
             $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileVersion
-            if ($version -ne '4.2.0.53') { continue }
-            if (([IO.DirectoryInfo]([IO.Path]::GetDirectoryName($dll))).Name -ne '4.2.0.53') { continue }
+            if ($supported -notcontains $version) { continue }
+            if (([IO.DirectoryInfo]([IO.Path]::GetDirectoryName($dll))).Name -ne $version) { continue }
             if (-not $dll.StartsWith($installation, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            [pscustomobject]@{ pid = $_.Id; dll = $dll; Started = $_.StartTime.ToUniversalTime().Ticks }
+            [pscustomobject]@{ pid = $_.Id; dll = $dll; Started = $_.StartTime.ToUniversalTime().Ticks; version = $version }
             break
         }
     } catch { }
 })
-ConvertTo-Json -Compress -InputObject @($items | Sort-Object Started -Descending | Select-Object -First 4)
+$ordered = @($items | Sort-Object Started -Descending)
+if ($ordered.Count -eq 0) {
+    ConvertTo-Json -Compress -InputObject @()
+} else {
+    $selectedVersion = $ordered[0].version
+    $matched = @($ordered | Where-Object { $_.version -eq $selectedVersion } | Select-Object -First 4 pid, dll, Started)
+    ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ version = $selectedVersion; processes = $matched })
+}
 """
     completed = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
@@ -50,12 +58,12 @@ ConvertTo-Json -Compress -InputObject @($items | Sort-Object Started -Descending
     )
     if completed.returncode:
         raise RuntimeError("PROCESS_VERIFICATION_FAILED")
-    processes = json.loads(completed.stdout)
-    if not processes:
+    parsed = json.loads(completed.stdout)
+    if not isinstance(parsed, dict) or not parsed.get("processes"):
         raise RuntimeError("NO_VERIFIED_PROCESS")
     if not (root / "all_users" / "config" / "global_config").is_file():
         raise RuntimeError("DATA_ROOT_UNAVAILABLE")
-    return {"root": str(root.resolve()), "version": VERSION, "processes": processes}
+    return {"root": str(root.resolve()), "version": parsed["version"], "processes": parsed["processes"]}
 
 
 def work_directories(parent: Path) -> set[Path]:

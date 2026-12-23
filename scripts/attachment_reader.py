@@ -20,7 +20,7 @@ from backup_store import BackupError, checked_child, plain_path, within
 from history_reader import (_columns, _connect, _quote, _safe_shard, _xml,
                             decode_field, stable_message_id, persistent_identity,
                             HistoryReadError)
-from media_adapter import (SUPPORTED_VERSION, check_cancel, derive_image_material,
+from media_adapter import (SUPPORTED_VERSION, SUPPORTED_VERSIONS, check_cancel, derive_image_material,
                            inspect_image, photo_decoder, validate_image)
 
 MAX_EVENTS = 200000
@@ -318,7 +318,7 @@ def _names(connection, identifiers, cancel):
 def read_attachments(snapshot_paths, account_id, account_root, resource_path, hardlink_path,
                      contact_path=None, *, shard_epochs=None, image_material=None, cancel=None,
                      progress=None, version=SUPPORTED_VERSION, image_config_root=None, ffmpeg_path=None):
-    if version != SUPPORTED_VERSION:
+    if version not in SUPPORTED_VERSIONS:
         raise BackupError("UNSUPPORTED_VERSION")
     root = plain_path(account_root)
     if account_id_from_folder(root.name) != account_id:

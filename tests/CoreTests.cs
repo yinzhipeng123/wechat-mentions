@@ -147,6 +147,9 @@ namespace WechatMentions
             Assert(rejected, "worker rejects unknown account result");
             Assert(!HistoryWorker.ErrorText("private body password=example").Contains("password"), "unexpected error code cannot leak arbitrary content");
             Assert(HistoryWorker.ErrorText("CANCELLED").Contains("取消"), "cancel message is explicit");
+            Assert(HistoryWorker.IsSupportedVersion("4.2.0.53") && HistoryWorker.IsSupportedVersion("4.2.1.56"), "verified WeChat versions accepted");
+            Assert(!HistoryWorker.IsSupportedVersion("4.2.0.54") && !HistoryWorker.IsSupportedVersion("4.2.1.57") && !HistoryWorker.IsSupportedVersion("") && !HistoryWorker.IsSupportedVersion(null), "unverified WeChat versions rejected");
+            Assert(HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.2.0.53") && HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.2.1.56"), "unsupported version error lists verified versions");
             using (HistoryWorker worker = new HistoryWorker()) { worker.Cancel(); worker.Cancel(); }
             Assert(true, "worker cancellation idempotent before process launch");
         }

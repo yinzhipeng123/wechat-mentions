@@ -1,6 +1,8 @@
-# Windows 微信 4.2.0.53 附件读取适配验证
+# Windows 微信 4.2.0.53 / 4.2.1.56 附件读取适配验证
 
 此记录只包含结构与匿名验证结论，不保存真实账号、联系人、正文、附件名、资源地址、密钥或个人历史精确统计。验证来源为已授权的本机个人微信账号。没有发送测试消息，没有修改微信数据库、缓存、进程或已读状态。
+
+> **2026-12-23 微信 4.2.1.56 复核**：在已授权本机个人微信 4.2.1.56 上执行只读匿名验证，`message_resource.db`（`MessageResourceInfo` / `MessageResourceDetail` / `ChatName2Id` / `SenderName2Id`）、`hardlink.db`（`file_hardlink_info_v4` / `dir2id`）表结构、资源关联以及图片缓存 V2 密钥派生与解码（含 WXGF 转 PNG 与完整图像校验）均与 4.2.0.53 一致。
 
 ## 来源与关联
 
