@@ -1,0 +1,89 @@
+name: Sync to Gitee
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag to sync to Gitee (e.g. v0.10.2)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gitee
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GITEE_OWNER: yinzhipeng123
+      GITEE_REPO: wechat-mentions
+    steps:
+      - name: Check Gitee token
+        id: check
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "::warning::未配置 GITEE_TOKEN Secret，已跳过本次同步到 Gitee。请在 GitHub 仓库 Settings -> Secrets and variables -> Actions 中添加 GITEE_TOKEN。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout full history
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync branch and tag to Gitee
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          AUTH_B64=$(printf '%s:%s' "$GITEE_OWNER" "$GITEE_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$AUTH_B64"
+          GITEE_URL="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+
+          git fetch origin main --tags --quiet || true
+
+          if git show-ref --verify --quiet refs/remotes/origin/main; then
+            echo "Syncing main branch to Gitee..."
+            git -c "http.extraHeader=Authorization: Basic ${AUTH_B64}" push "$GITEE_URL" refs/remotes/origin/main:refs/heads/main
+          fi
+
+          TAG_TO_PUSH=""
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            TAG_TO_PUSH="$REF_NAME"
+          elif [ -n "$RELEASE_TAG" ]; then
+            TAG_TO_PUSH="$RELEASE_TAG"
+          fi
+
+          if [ -n "$TAG_TO_PUSH" ] && git show-ref --verify --quiet "refs/tags/${TAG_TO_PUSH}"; then
+            echo "Ensuring tag ${TAG_TO_PUSH} exists on Gitee..."
+            if ! git -c "http.extraHeader=Authorization: Basic ${AUTH_B64}" push "$GITEE_URL" "refs/tags/${TAG_TO_PUSH}:refs/tags/${TAG_TO_PUSH}"; then
+              echo "::warning::Tag ${TAG_TO_PUSH} already exists on Gitee with a different commit; keeping existing Gitee tag to preserve release linkage."
+            fi
+          fi
+
+      - name: Sync GitHub Release and assets to Gitee
+        if: steps.check.outputs.enabled == 'true' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: python3 .github/scripts/sync_gitee_release.py
