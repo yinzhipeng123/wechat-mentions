@@ -80,13 +80,13 @@ def ensure_gitee_release(owner: str, repo: str, token: str, release: dict) -> in
             "PATCH",
             patch_url,
             headers,
-            {"tag_name": tag, "name": name, "body": body, "prerelease": prerelease},
+            {"access_token": token, "tag_name": tag, "name": name, "body": body, "prerelease": prerelease},
         )
         if patch_status not in (200, 201):
             raise RuntimeError(f"Failed to update Gitee release {tag}: HTTP {patch_status} {patch_data}")
         print(f"Updated existing Gitee release {tag} (id={release_id})")
         return release_id
-    if status != 404:
+    if status not in (200, 404):
         raise RuntimeError(f"Failed to query Gitee release {tag}: HTTP {status} {existing}")
 
     create_url = f"{GITEE_API}/repos/{owner}/{repo}/releases"
@@ -95,6 +95,7 @@ def ensure_gitee_release(owner: str, repo: str, token: str, release: dict) -> in
         create_url,
         headers,
         {
+            "access_token": token,
             "tag_name": tag,
             "target_commitish": target,
             "name": name,
@@ -148,6 +149,8 @@ def upload_gitee_asset(owner: str, repo: str, release_id: int, path: Path, token
         "POST",
         "-H",
         f"Authorization: Bearer {token}",
+        "-F",
+        f"access_token={token}",
         "-F",
         f"file=@{path}",
         url,
