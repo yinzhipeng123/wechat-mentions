@@ -301,9 +301,9 @@ class SelectedAccountTests(unittest.TestCase):
 
     def test_supported_versions_whitelist_and_rejection(self):
         import media_adapter
-        self.assertEqual(worker.SUPPORTED_VERSIONS, media_adapter.SUPPORTED_VERSIONS)
-        self.assertEqual(worker.SUPPORTED_VERSIONS, frozenset(("4.2.0.53", "4.2.1.56")))
-        for version in ("4.2.0.53", "4.2.1.56"):
+        self.assertEqual(worker.VERIFIED_VERSIONS, media_adapter.VERIFIED_VERSIONS)
+        self.assertEqual(worker.VERIFIED_VERSIONS, frozenset(("4.2.0.53", "4.2.1.56", "4.2.1.57")))
+        for version in ("4.2.0.53", "4.2.1.56", "4.2.1.57", "4.2.2.99", "5.0.0.1"):
             with self.subTest(version=version):
                 def snapshot(source, key, destination, **kwargs):
                     destination.write_bytes(b"synthetic snapshot")
@@ -316,7 +316,7 @@ class SelectedAccountTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 result = next(event["data"] for event in output if event["type"] == "result")
                 self.assertEqual(result["sourceVersion"], version)
-        for bad_version in ("4.2.0.54", "4.2.1.57", "0.0.0.0"):
+        for bad_version in ("3.9.10.27", "0.0.0.0", "invalid", "../4.2.1.57", ""):
             with self.subTest(bad_version=bad_version):
                 recover = Mock(side_effect=AssertionError("unsupported version must not probe"))
                 config = self.selected_config()
@@ -324,16 +324,25 @@ class SelectedAccountTests(unittest.TestCase):
                 code, output = self.run_main(config, recover=recover)
                 self.assertEqual((code, output), (2, [{"type": "error", "code": "UNSUPPORTED_VERSION"}]))
                 recover.assert_not_called()
-        mismatch = {"root": str(self.root), "accountId": "synthetic_first", "version": "4.2.1.56",
+        mismatch = {"root": str(self.root), "accountId": "synthetic_first", "version": "4.2.1.57",
                     "processes": [{"pid": 123, "dll": str(self.root / "4.2.0.53" / "Weixin.dll"), "Started": 100}]}
         recover = Mock(side_effect=AssertionError("mismatched dll folder must not probe"))
         code, output = self.run_main(mismatch, recover=recover, process_start_ticks=Mock(return_value=100))
         self.assertEqual((code, output), (2, [{"type": "error", "code": "KEY_NOT_AVAILABLE"}]))
         recover.assert_not_called()
+        non_version_folder = {"root": str(self.root), "accountId": "synthetic_first", "version": "4.2.2.99",
+                              "processes": [{"pid": 123, "dll": str(self.root / "Weixin" / "Weixin.dll"), "Started": 100}]}
+        def snapshot_ok(source, key, destination, **kwargs):
+            destination.write_bytes(b"synthetic snapshot")
+            return {"source_epoch": hashlib.sha256(b"a" * 16).hexdigest()}
+        with patch("history_reader.read_history", return_value={"accountId": "synthetic_first", "records": [], "failures": [], "complete": True}):
+            code, output = self.run_main(non_version_folder, recover=Mock(return_value=b"k" * 32),
+                snapshot_database=snapshot_ok, process_start_ticks=Mock(return_value=100))
+        self.assertEqual(code, 0)
 
 
 def worker_version():
-    return "4.2.1.56"
+    return "4.2.1.57"
 
 
 if __name__ == "__main__":

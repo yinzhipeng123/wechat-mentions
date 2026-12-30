@@ -166,11 +166,11 @@ class AttachmentReaderTests(unittest.TestCase):
 
     def test_supported_and_unsupported_versions(self):
         self.fixture.add()
-        for version in ("4.2.0.53", "4.2.1.56"):
+        for version in ("4.2.0.53", "4.2.1.56", "4.2.1.57", "4.2.2.99"):
             with self.subTest(version=version):
                 result = self.fixture.read(version=version)
                 self.assertEqual(len(result["items"]), 1)
-        for bad_version in ("4.2.0.54", "4.2.1.57"):
+        for bad_version in ("3.9.10.27", "0.0.0.0", "invalid", ""):
             with self.subTest(bad_version=bad_version):
                 with self.assertRaisesRegex(BackupError, "UNSUPPORTED_VERSION"):
                     self.fixture.read(version=bad_version)

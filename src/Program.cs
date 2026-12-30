@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("微信 @我 · 历史消息")]
 [assembly: AssemblyDescription("本机微信历史提及只读汇总")]
-[assembly: AssemblyVersion("0.10.2.0")]
-[assembly: AssemblyFileVersion("0.10.2.0")]
+[assembly: AssemblyVersion("0.10.3.0")]
+[assembly: AssemblyFileVersion("0.10.3.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WechatMentions

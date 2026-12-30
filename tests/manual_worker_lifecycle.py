@@ -17,14 +17,15 @@ import threading
 import time
 
 
-SUPPORTED_VERSIONS = ("4.2.0.53", "4.2.1.56")
+VERIFIED_VERSIONS = ("4.2.0.53", "4.2.1.56", "4.2.1.57")
 
 
 def verified_config(root: Path) -> dict:
     # Repeat the desktop launcher's PID/module/version/path checks in the same
     # local session, keeping the resulting configuration entirely in memory.
     command = r"""
-$supported = @('4.2.0.53', '4.2.1.56')
+$versionRegex = '^(?:[4-9]|[1-9][0-9]+)\.[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$'
+$folderVersionRegex = '^[0-9]+(?:\.[0-9]+){2,3}$'
 $items = @(Get-Process -Name Weixin -ErrorAction SilentlyContinue | ForEach-Object {
     try {
         $exe = $_.MainModule.FileName
@@ -33,9 +34,11 @@ $items = @(Get-Process -Name Weixin -ErrorAction SilentlyContinue | ForEach-Obje
         foreach ($module in $_.Modules) {
             if ($module.ModuleName -ine 'Weixin.dll') { continue }
             $dll = $module.FileName
-            $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileVersion
-            if ($supported -notcontains $version) { continue }
-            if (([IO.DirectoryInfo]([IO.Path]::GetDirectoryName($dll))).Name -ne $version) { continue }
+            $fileVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileVersion + '').Trim()
+            $folderName = ([IO.DirectoryInfo]([IO.Path]::GetDirectoryName($dll))).Name
+            $version = if ($fileVersion -match $versionRegex) { $fileVersion } elseif ($folderName -match $versionRegex) { $folderName } else { $null }
+            if (-not $version) { continue }
+            if (($folderName -match $folderVersionRegex) -and ($folderName -cne $version)) { continue }
             if (-not $dll.StartsWith($installation, [StringComparison]::OrdinalIgnoreCase)) { continue }
             [pscustomobject]@{ pid = $_.Id; dll = $dll; Started = $_.StartTime.ToUniversalTime().Ticks; version = $version }
             break

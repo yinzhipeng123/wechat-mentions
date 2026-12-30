@@ -147,9 +147,17 @@ namespace WechatMentions
             Assert(rejected, "worker rejects unknown account result");
             Assert(!HistoryWorker.ErrorText("private body password=example").Contains("password"), "unexpected error code cannot leak arbitrary content");
             Assert(HistoryWorker.ErrorText("CANCELLED").Contains("取消"), "cancel message is explicit");
-            Assert(HistoryWorker.IsSupportedVersion("4.2.0.53") && HistoryWorker.IsSupportedVersion("4.2.1.56"), "verified WeChat versions accepted");
-            Assert(!HistoryWorker.IsSupportedVersion("4.2.0.54") && !HistoryWorker.IsSupportedVersion("4.2.1.57") && !HistoryWorker.IsSupportedVersion("") && !HistoryWorker.IsSupportedVersion(null), "unverified WeChat versions rejected");
-            Assert(HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.2.0.53") && HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.2.1.56"), "unsupported version error lists verified versions");
+            Assert(HistoryWorker.IsVerifiedVersion("4.2.0.53") && HistoryWorker.IsVerifiedVersion("4.2.1.56") && HistoryWorker.IsVerifiedVersion("4.2.1.57"), "verified WeChat versions recorded");
+            Assert(!HistoryWorker.IsVerifiedVersion("4.2.2.10"), "future unverified version not marked verified");
+            Assert(HistoryWorker.IsSupportedVersion("4.2.0.53") && HistoryWorker.IsSupportedVersion("4.2.1.57") && HistoryWorker.IsSupportedVersion("4.2.2.10") && HistoryWorker.IsSupportedVersion("5.0.0.1"), "WeChat 4.x+ versions allowed for compatibility attempt");
+            Assert(!HistoryWorker.IsSupportedVersion("3.9.10.27") && !HistoryWorker.IsSupportedVersion("0.0.0.0") && !HistoryWorker.IsSupportedVersion("../4.2.1.57") && !HistoryWorker.IsSupportedVersion("") && !HistoryWorker.IsSupportedVersion(null), "legacy 3.x and malformed versions rejected");
+            Assert(HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.x") && HistoryWorker.ErrorText("UNSUPPORTED_VERSION").Contains("4.2.1.57"), "unsupported version error explains 4.x compatibility and verified versions");
+            object unverifiedMsg = serializer.Deserialize(json.Replace("\"readAt\":\"2026-10-01 09:00:00\"", "\"readAt\":\"2026-10-01 09:00:00\",\"sourceVersion\":\"4.2.2.10\""), eventType);
+            HistoryResult unverifiedResult = (HistoryResult)convert.Invoke(null, new[] { eventType.GetProperty("data").GetValue(unverifiedMsg, null) });
+            Assert(unverifiedResult.ReadDetails.Contains("4.2.2.10") && unverifiedResult.ReadDetails.Contains("尚未专门验证"), "unverified 4.x version adds transparent note in read details");
+            object verifiedMsg = serializer.Deserialize(json.Replace("\"readAt\":\"2026-10-01 09:00:00\"", "\"readAt\":\"2026-10-01 09:00:00\",\"sourceVersion\":\"4.2.1.57\""), eventType);
+            HistoryResult verifiedResult = (HistoryResult)convert.Invoke(null, new[] { eventType.GetProperty("data").GetValue(verifiedMsg, null) });
+            Assert(!verifiedResult.ReadDetails.Contains("尚未专门验证"), "verified version omits unverified compatibility note");
             using (HistoryWorker worker = new HistoryWorker()) { worker.Cancel(); worker.Cancel(); }
             Assert(true, "worker cancellation idempotent before process launch");
         }

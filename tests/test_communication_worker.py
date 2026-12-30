@@ -127,7 +127,7 @@ class CommunicationWorkerTests(unittest.TestCase):
         recover.assert_not_called()
 
     def test_supported_versions_both_succeed(self):
-        for version in ("4.2.0.53", "4.2.1.56"):
+        for version in ("4.2.0.53", "4.2.1.57", "4.2.2.99"):
             with self.subTest(version=version):
                 config = self.config()
                 config["version"] = version

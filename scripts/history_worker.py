@@ -21,7 +21,14 @@ from account_identity import current_username, discover_accounts, message_source
 from passive_key import recover, ProbeError, ProbeCancelled
 from sqlcipher_snapshot import snapshot_database, SnapshotError
 
-SUPPORTED_VERSIONS = frozenset(("4.2.0.53", "4.2.1.56"))
+VERIFIED_VERSIONS = frozenset(("4.2.0.53", "4.2.1.56", "4.2.1.57"))
+SUPPORTED_VERSIONS = VERIFIED_VERSIONS
+_SUPPORTED_VERSION_RE = re.compile(r"^(?:[4-9]|[1-9][0-9]+)\.[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$")
+_VERSION_FOLDER_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){2,3}$")
+
+
+def is_supported_version(version) -> bool:
+    return isinstance(version, str) and bool(_SUPPORTED_VERSION_RE.fullmatch(version))
 
 
 class WorkerCancelled(ProbeCancelled):
@@ -235,7 +242,7 @@ def main():
         emit({"type": "accounts", "accounts": accounts, "defaultAccountId": default})
         return 0
     from history_reader import read_history
-    if config.get("version") not in SUPPORTED_VERSIONS:
+    if not is_supported_version(config.get("version")):
         emit({"type": "error", "code": "UNSUPPORTED_VERSION"})
         return 2
     explicit = "accountId" in config
@@ -286,7 +293,9 @@ def main():
     for process in config["processes"][:4]:
         cancelled.require_active()
         dll = Path(process["dll"])
-        if dll.name.lower() != "weixin.dll" or dll.parent.name != config["version"]:
+        if dll.name.lower() != "weixin.dll":
+            continue
+        if _VERSION_FOLDER_RE.fullmatch(dll.parent.name) and dll.parent.name != config["version"]:
             continue
         started = process_start_ticks(int(process["pid"])) if explicit else None
         if explicit and (started is None or (process.get("Started") is not None and process["Started"] != started)):

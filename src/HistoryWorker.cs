@@ -36,13 +36,20 @@ namespace WechatMentions
     // All records stay in memory. The private helper pipe is never copied to a log.
     internal sealed class HistoryWorker : IDisposable
     {
-        public const string SupportedVersion = "4.2.1.56";
-        public static readonly string[] SupportedVersions = { "4.2.0.53", "4.2.1.56" };
-        public static readonly string SupportedVersionsText = String.Join(" / ", SupportedVersions);
+        public const string SupportedVersion = "4.2.1.57";
+        public static readonly string[] VerifiedVersions = { "4.2.0.53", "4.2.1.56", "4.2.1.57" };
+        public static readonly string[] SupportedVersions = VerifiedVersions;
+        public static readonly string SupportedVersionsText = String.Join(" / ", VerifiedVersions);
+
+        public static bool IsVerifiedVersion(string version)
+        {
+            return !String.IsNullOrEmpty(version) && VerifiedVersions.Contains(version, StringComparer.Ordinal);
+        }
 
         public static bool IsSupportedVersion(string version)
         {
-            return !String.IsNullOrEmpty(version) && SupportedVersions.Contains(version, StringComparer.Ordinal);
+            return !String.IsNullOrEmpty(version) &&
+                System.Text.RegularExpressions.Regex.IsMatch(version, @"^(?:[4-9]|[1-9][0-9]+)\.[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$");
         }
         private static readonly object bindingsLock = new object();
         private static readonly Dictionary<int, Tuple<long, string>> verifiedProcesses = new Dictionary<int, Tuple<long, string>>();
@@ -79,8 +86,13 @@ namespace WechatMentions
                         {
                             if (!String.Equals(module.ModuleName, "Weixin.dll", StringComparison.OrdinalIgnoreCase)) continue;
                             string dll = module.FileName;
-                            string version = FileVersionInfo.GetVersionInfo(dll).FileVersion;
-                            if (!IsSupportedVersion(version) || !String.Equals(new DirectoryInfo(Path.GetDirectoryName(dll)).Name, version, StringComparison.Ordinal))
+                            string fileVersion = (FileVersionInfo.GetVersionInfo(dll).FileVersion ?? "").Trim();
+                            string folderName = new DirectoryInfo(Path.GetDirectoryName(dll)).Name;
+                            string version = IsSupportedVersion(fileVersion) ? fileVersion : IsSupportedVersion(folderName) ? folderName : null;
+                            if (version == null)
+                            { unsupported = true; continue; }
+                            if (System.Text.RegularExpressions.Regex.IsMatch(folderName, @"^[0-9]+(?:\.[0-9]+){2,3}$") &&
+                                !String.Equals(folderName, version, StringComparison.Ordinal))
                             { unsupported = true; continue; }
                             string installation = Path.GetDirectoryName(executable).TrimEnd(Path.DirectorySeparatorChar);
                             if (!dll.StartsWith(installation + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
@@ -494,6 +506,8 @@ namespace WechatMentions
             if (!scopeComplete) details.AppendLine("本次有目标消息分库未取得可读取副本。");
             if (!data.complete && failures.Count == 0) details.AppendLine("读取组件未确认本次目标范围全部完成，具体缺口未知。");
             if (failures.Count == 0 && scopeComplete && data.complete) details.AppendLine("本次目标消息库读取完成，未报告读取异常。");
+            if (!String.IsNullOrEmpty(data.sourceVersion) && !IsVerifiedVersion(data.sourceVersion))
+                details.AppendLine("微信版本提示：当前微信 " + data.sourceVersion + " 尚未专门验证，本次已按 4.x 兼容模式尝试读取并通过底层认证与结构校验。");
             details.AppendLine(result.ReplyCoverage);
             details.Append("仅覆盖当前电脑保存且可读取的历史，不代表手机、其他电脑或已删除的历史。");
             result.ReadDetails = details.ToString();
@@ -534,7 +548,7 @@ namespace WechatMentions
             switch (code)
             {
                 case "WECHAT_NOT_RUNNING": return "请先启动并登录电脑微信，再点击读取历史。";
-                case "UNSUPPORTED_VERSION": return "当前适配已验证微信 " + SupportedVersionsText + "；检测到其他版本，已停止读取。";
+                case "UNSUPPORTED_VERSION": return "当前仅支持 Windows 个人微信 4.x 及以上版本（已验证 " + SupportedVersionsText + "）；检测到不兼容的版本，已停止读取。";
                 case "PROCESS_UNAVAILABLE": return "无法只读访问当前微信进程。请确认微信已正常登录，再重新读取。";
                 case "DATA_ROOT_NOT_FOUND": return "未找到本机微信数据目录。可在本工具设置目录的 data-root.txt 中填写 xwechat_files 文件夹的完整路径。";
                 case "HELPER_MISSING": return "缺少 reader 文件夹。请完整解压新版程序包，不要只复制主 EXE。";
@@ -586,6 +600,7 @@ namespace WechatMentions
             public int filesRead { get; set; }
             public int filesTotal { get; set; }
             public string readAt { get; set; }
+            public string sourceVersion { get; set; }
         }
         private sealed class WorkerCounts
         {
